@@ -9,7 +9,7 @@ import {
     Platform,
     StyleSheet,
     Animated,
-    Easing,
+    ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,14 +17,17 @@ import { Ionicons } from '@expo/vector-icons';
 import Header from '../components/Header';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
 
 const COUNTRY_CODE = '+91';
 const PHONE_LENGTH = 10;
 
 export default function LoginScreen({ navigation }) {
+    const { sendLoginOtp } = useAuth();
     const [phone, setPhone] = useState('');
     const [error, setError] = useState('');
     const [focused, setFocused] = useState(false);
+    const [loading, setLoading] = useState(false);
 
     const cardSlide = useRef(new Animated.Value(80)).current;
     const cardFade = useRef(new Animated.Value(0)).current;
@@ -41,20 +44,37 @@ export default function LoginScreen({ navigation }) {
         });
     }, []);
 
-    const handleLogin = () => {
+    const triggerShake = () => {
+        Animated.sequence([
+            Animated.timing(shake, { toValue: 1, duration: 60, useNativeDriver: true }),
+            Animated.timing(shake, { toValue: -1, duration: 60, useNativeDriver: true }),
+            Animated.timing(shake, { toValue: 1, duration: 60, useNativeDriver: true }),
+            Animated.timing(shake, { toValue: 0, duration: 60, useNativeDriver: true }),
+        ]).start();
+    };
+
+    const handleLogin = async () => {
+        if (loading) return;
         if (!/^\d+$/.test(phone) || phone.length !== PHONE_LENGTH) {
             setError(`Enter a valid ${PHONE_LENGTH}-digit mobile number`);
-            // shake animation
-            Animated.sequence([
-                Animated.timing(shake, { toValue: 1, duration: 60, useNativeDriver: true }),
-                Animated.timing(shake, { toValue: -1, duration: 60, useNativeDriver: true }),
-                Animated.timing(shake, { toValue: 1, duration: 60, useNativeDriver: true }),
-                Animated.timing(shake, { toValue: 0, duration: 60, useNativeDriver: true }),
-            ]).start();
+            triggerShake();
             return;
         }
         setError('');
-        navigation.navigate('OtpVerify', { phone, flow: 'login' });
+        setLoading(true);
+        try {
+            const res = await sendLoginOtp(phone);
+            navigation.navigate('OtpVerify', {
+                phone,
+                flow: 'login',
+                maskedMobile: res?.masked_mobile || '',
+            });
+        } catch (err) {
+            setError(err.message || 'Unable to send OTP. Please try again.');
+            triggerShake();
+        } finally {
+            setLoading(false);
+        }
     };
 
     const onPressIn = () => Animated.spring(buttonScale, { toValue: 0.97, useNativeDriver: true }).start();
@@ -126,6 +146,7 @@ export default function LoginScreen({ navigation }) {
                         <Animated.View style={{ transform: [{ scale: buttonScale }], marginTop: 20 }}>
                             <TouchableOpacity
                                 activeOpacity={1}
+                                disabled={loading}
                                 onPress={handleLogin}
                                 onPressIn={onPressIn}
                                 onPressOut={onPressOut}
@@ -136,7 +157,11 @@ export default function LoginScreen({ navigation }) {
                                     end={{ x: 1, y: 0 }}
                                     style={[styles.button, styles.shadow]}
                                 >
-                                    <Text style={styles.buttonText}>Send OTP</Text>
+                                    {loading ? (
+                                        <ActivityIndicator size="small" color={colors.white} />
+                                    ) : (
+                                        <Text style={styles.buttonText}>Send OTP</Text>
+                                    )}
                                 </LinearGradient>
                             </TouchableOpacity>
                         </Animated.View>

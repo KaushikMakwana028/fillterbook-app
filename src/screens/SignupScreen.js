@@ -9,6 +9,7 @@ import {
     Platform,
     StyleSheet,
     Animated,
+    ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -16,15 +17,18 @@ import { Ionicons } from '@expo/vector-icons';
 import Header from '../components/Header';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
 
 const COUNTRY_CODE = '+91';
 const PHONE_LENGTH = 10;
 
 export default function SignupScreen({ navigation }) {
+    const { sendRegisterOtp } = useAuth();
     const [form, setForm] = useState({ name: '', email: '', phone: '' });
     const [errors, setErrors] = useState({});
     const [focusedField, setFocusedField] = useState(null);
     const [agree, setAgree] = useState(false);
+    const [loading, setLoading] = useState(false);
 
     const cardSlide = useRef(new Animated.Value(80)).current;
     const cardFade = useRef(new Animated.Value(0)).current;
@@ -51,14 +55,38 @@ export default function SignupScreen({ navigation }) {
         return Object.keys(e).length === 0;
     };
 
-    const handleSignup = () => {
-        if (!validate()) return;
-        navigation.navigate('OtpVerify', {
-            phone: form.phone,
-            name: form.name.trim(),
-            email: form.email.trim(),
-            flow: 'signup',
-        });
+    const handleSignup = async () => {
+        if (loading || !validate()) return;
+        setLoading(true);
+        try {
+            const name = form.name.trim();
+            const email = form.email.trim();
+            const res = await sendRegisterOtp({
+                name,
+                store_name: name,
+                email,
+                mobile: form.phone,
+            });
+            navigation.navigate('OtpVerify', {
+                phone: form.phone,
+                name,
+                email,
+                store_name: name,
+                maskedMobile: res?.masked_mobile || '',
+                flow: 'signup',
+            });
+        } catch (err) {
+            const msg = err.message || 'Unable to send OTP. Please try again.';
+            if (msg.toLowerCase().includes('email')) {
+                setErrors((p) => ({ ...p, email: msg }));
+            } else if (msg.toLowerCase().includes('mobile')) {
+                setErrors((p) => ({ ...p, phone: msg }));
+            } else {
+                setErrors((p) => ({ ...p, submit: msg }));
+            }
+        } finally {
+            setLoading(false);
+        }
     };
 
     const toggleAgree = () => {
@@ -159,16 +187,21 @@ export default function SignupScreen({ navigation }) {
                         </Text>
                     </TouchableOpacity>
                     {errors.agree ? <Text style={styles.error}>{errors.agree}</Text> : null}
+                    {errors.submit ? <Text style={styles.error}>{errors.submit}</Text> : null}
 
                     <Animated.View style={{ transform: [{ scale: buttonScale }], marginTop: 20 }}>
-                        <TouchableOpacity activeOpacity={1} onPress={handleSignup} onPressIn={onPressIn} onPressOut={onPressOut}>
+                        <TouchableOpacity activeOpacity={1} disabled={loading} onPress={handleSignup} onPressIn={onPressIn} onPressOut={onPressOut}>
                             <LinearGradient
                                 colors={[colors.primary, colors.primaryLight]}
                                 start={{ x: 0, y: 0 }}
                                 end={{ x: 1, y: 0 }}
                                 style={[styles.button, styles.shadow]}
                             >
-                                <Text style={styles.buttonText}>Sign Up</Text>
+                                {loading ? (
+                                    <ActivityIndicator size="small" color={colors.white} />
+                                ) : (
+                                    <Text style={styles.buttonText}>Sign Up</Text>
+                                )}
                             </LinearGradient>
                         </TouchableOpacity>
                     </Animated.View>

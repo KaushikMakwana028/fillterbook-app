@@ -9,25 +9,29 @@ import {
     Platform,
     StyleSheet,
     Animated,
+    ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import Header from '../components/Header';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
 
 const COUNTRY_CODE = '+91';
 const OTP_LENGTH = 6;
 const RESEND_SECONDS = 30;
-const DUMMY_OTP = '123456';
 
 export default function OtpVerifyScreen({ navigation, route }) {
-    const { phone, flow } = route.params;
+    const { phone, flow, name, email, store_name, maskedMobile } = route.params;
+    const { sendLoginOtp, sendRegisterOtp, verifyLoginOtp, verifyRegisterOtp } = useAuth();
 
     const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(''));
     const [focusedIndex, setFocusedIndex] = useState(0);
     const [error, setError] = useState('');
     const [seconds, setSeconds] = useState(RESEND_SECONDS);
+    const [loading, setLoading] = useState(false);
+    const [resending, setResending] = useState(false);
     const inputs = useRef([]);
 
     const cardSlide = useRef(new Animated.Value(80)).current;
@@ -81,24 +85,51 @@ export default function OtpVerifyScreen({ navigation, route }) {
         }
     };
 
-    const handleVerify = () => {
+    const handleVerify = async () => {
+        if (loading) return;
         const code = otp.join('');
         if (code.length < OTP_LENGTH) {
             setError(`Enter the ${OTP_LENGTH}-digit code`);
             return;
         }
-        if (code !== DUMMY_OTP) {
-            setError('Invalid OTP. Please try again.');
-            return;
+        setError('');
+        setLoading(true);
+        try {
+            if (flow === 'signup') {
+                await verifyRegisterOtp(phone, code);
+            } else {
+                await verifyLoginOtp(phone, code);
+            }
+        } catch (err) {
+            setError(err.message || 'Invalid OTP. Please try again.');
+        } finally {
+            setLoading(false);
         }
-        navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
     };
 
-    const handleResend = () => {
-        setOtp(Array(OTP_LENGTH).fill(''));
+    const handleResend = async () => {
+        if (resending) return;
         setError('');
-        setSeconds(RESEND_SECONDS);
-        inputs.current[0]?.focus();
+        setResending(true);
+        try {
+            if (flow === 'signup') {
+                await sendRegisterOtp({
+                    name: name || '',
+                    store_name: store_name || name || '',
+                    email: email || '',
+                    mobile: phone,
+                });
+            } else {
+                await sendLoginOtp(phone);
+            }
+            setOtp(Array(OTP_LENGTH).fill(''));
+            setSeconds(RESEND_SECONDS);
+            inputs.current[0]?.focus();
+        } catch (err) {
+            setError(err.message || 'Unable to resend OTP. Please try again.');
+        } finally {
+            setResending(false);
+        }
     };
 
     const onPressIn = () => Animated.spring(buttonScale, { toValue: 0.97, useNativeDriver: true }).start();
@@ -124,7 +155,9 @@ export default function OtpVerifyScreen({ navigation, route }) {
                     </Text>
 
                     <View style={styles.hint}>
-                        <Text style={styles.hintText}>Demo OTP: {DUMMY_OTP}</Text>
+                        <Text style={styles.hintText}>
+                            {maskedMobile ? `OTP sent to ${maskedMobile}` : `OTP sent to ${COUNTRY_CODE} ${phone}`}
+                        </Text>
                     </View>
 
                     <View style={styles.otpRow}>
@@ -169,14 +202,18 @@ export default function OtpVerifyScreen({ navigation, route }) {
                     {error ? <Text style={styles.error}>{error}</Text> : null}
 
                     <Animated.View style={{ transform: [{ scale: buttonScale }], marginTop: 24 }}>
-                        <TouchableOpacity activeOpacity={1} onPress={handleVerify} onPressIn={onPressIn} onPressOut={onPressOut}>
+                        <TouchableOpacity activeOpacity={1} disabled={loading} onPress={handleVerify} onPressIn={onPressIn} onPressOut={onPressOut}>
                             <LinearGradient
                                 colors={[colors.primary, colors.primaryLight]}
                                 start={{ x: 0, y: 0 }}
                                 end={{ x: 1, y: 0 }}
                                 style={[styles.button, styles.shadow]}
                             >
-                                <Text style={styles.buttonText}>Verify & Continue</Text>
+                                {loading ? (
+                                    <ActivityIndicator size="small" color={colors.white} />
+                                ) : (
+                                    <Text style={styles.buttonText}>Verify & Continue</Text>
+                                )}
                             </LinearGradient>
                         </TouchableOpacity>
                     </Animated.View>
@@ -186,8 +223,8 @@ export default function OtpVerifyScreen({ navigation, route }) {
                         {seconds > 0 ? (
                             <Text style={styles.timer}>Resend in 0:{String(seconds).padStart(2, '0')}</Text>
                         ) : (
-                            <TouchableOpacity onPress={handleResend}>
-                                <Text style={styles.link}>Resend OTP</Text>
+                            <TouchableOpacity disabled={resending} onPress={handleResend}>
+                                <Text style={styles.link}>{resending ? 'Sending...' : 'Resend OTP'}</Text>
                             </TouchableOpacity>
                         )}
                     </View>

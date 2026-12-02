@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -6,23 +6,47 @@ import {
     StyleSheet,
     Animated,
     ScrollView,
-    Alert
+    Alert,
+    ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { fetchProfile } from '../services/profileService';
 
-const USER = {
-    name: 'Sahil',
-    email: 'sahil@filterbook.com',
-    phone: '+91 98765 43210',
-};
+// Reusable Row Component
+const MenuRow = ({ icon, label, value, onPress, isDestructive, isLast }) => (
+    <TouchableOpacity
+        activeOpacity={0.7}
+        style={[styles.menuRow, isLast && { borderBottomWidth: 0 }]}
+        onPress={onPress}
+    >
+        <View style={[styles.menuIconWrap, isDestructive && { backgroundColor: '#FEF2F2' }]}>
+            <Ionicons name={icon} size={20} color={isDestructive ? '#EF4444' : colors.primary} />
+        </View>
+        <View style={styles.menuTextWrap}>
+            <Text style={[styles.menuLabel, isDestructive && { color: '#EF4444' }]}>{label}</Text>
+            {value && <Text style={styles.menuValue}>{value}</Text>}
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={colors.muted} style={{ opacity: 0.5 }} />
+    </TouchableOpacity>
+);
 
 export default function ProfileScreen({ navigation }) {
     const insets = useSafeAreaInsets();
+    const { user: authUser, logout, deleteAccount, updateUser, clearSession } = useAuth();
+    const [loggingOut, setLoggingOut] = useState(false);
+
+    const user = {
+        name: authUser?.name || authUser?.store_name || 'User',
+        email: authUser?.email || '',
+        phone: authUser?.mobile || '',
+    };
 
     const avatarScale = useRef(new Animated.Value(0)).current;
     const cardSlide = useRef(new Animated.Value(50)).current;
@@ -36,9 +60,36 @@ export default function ProfileScreen({ navigation }) {
         ]).start();
     }, []);
 
-    const handleLogout = () => {
-        // go back to the auth stack
-        navigation.getParent()?.reset({ index: 0, routes: [{ name: 'Login' }] });
+    const loadProfile = useCallback(async () => {
+        try {
+            const res = await fetchProfile();
+            const profile = res?.data;
+            if (profile) {
+                await updateUser(profile);
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            console.warn('Profile load error:', err?.message || err);
+        }
+    }, [clearSession, updateUser]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadProfile();
+        }, [loadProfile])
+    );
+
+    const handleLogout = async () => {
+        if (loggingOut) return;
+        setLoggingOut(true);
+        try {
+            await logout();
+        } finally {
+            setLoggingOut(false);
+        }
     };
 
     const handleDeleteAccount = () => {
@@ -48,32 +99,17 @@ export default function ProfileScreen({ navigation }) {
             [
                 { text: "Cancel", style: "cancel" },
                 {
-                    text: "Delete", style: "destructive", onPress: () => {
-                        // Handle API call here, then logout
-                        handleLogout();
+                    text: "Delete", style: "destructive", onPress: async () => {
+                        try {
+                            await deleteAccount();
+                        } catch (err) {
+                            Alert.alert('Delete Failed', err?.message || 'Unable to delete account right now.');
+                        }
                     }
                 }
             ]
         );
     };
-
-    // Reusable Row Component
-    const MenuRow = ({ icon, label, value, onPress, isDestructive, isLast }) => (
-        <TouchableOpacity
-            activeOpacity={0.7}
-            style={[styles.menuRow, isLast && { borderBottomWidth: 0 }]}
-            onPress={onPress}
-        >
-            <View style={[styles.menuIconWrap, isDestructive && { backgroundColor: '#FEF2F2' }]}>
-                <Ionicons name={icon} size={20} color={isDestructive ? '#EF4444' : colors.primary} />
-            </View>
-            <View style={styles.menuTextWrap}>
-                <Text style={[styles.menuLabel, isDestructive && { color: '#EF4444' }]}>{label}</Text>
-                {value && <Text style={styles.menuValue}>{value}</Text>}
-            </View>
-            <Ionicons name="chevron-forward" size={20} color={colors.muted} style={{ opacity: 0.5 }} />
-        </TouchableOpacity>
-    );
 
     return (
         <View style={styles.container}>
@@ -88,10 +124,10 @@ export default function ProfileScreen({ navigation }) {
                     style={[styles.top, { paddingTop: insets.top + 30 }]}
                 >
                     <Animated.View style={[styles.avatar, { transform: [{ scale: avatarScale }] }]}>
-                        <Text style={styles.avatarText}>{USER.name.charAt(0)}</Text>
+                        <Text style={styles.avatarText}>{(user.name || 'U').charAt(0).toUpperCase()}</Text>
                     </Animated.View>
-                    <Text style={styles.name}>{USER.name}</Text>
-                    <Text style={styles.email}>{USER.email}</Text>
+                    <Text style={styles.name}>{user.name}</Text>
+                    <Text style={styles.email}>{user.email}</Text>
                 </LinearGradient>
 
                 {/* --- MENU LIST --- */}
@@ -114,7 +150,12 @@ export default function ProfileScreen({ navigation }) {
                     <MenuRow
                         icon="cube-outline"
                         label="Products"
-                        onPress={() => { }}
+                        onPress={() => navigation.navigate('Products')}
+                    />
+                    <MenuRow
+                        icon="card-outline"
+                        label="EMI"
+                        onPress={() => navigation.navigate('Emi')}
                         isLast
                     />
                 </Animated.View>
@@ -140,10 +181,17 @@ export default function ProfileScreen({ navigation }) {
                     <TouchableOpacity
                         activeOpacity={0.8}
                         style={styles.logoutBtn}
+                        disabled={loggingOut}
                         onPress={handleLogout}
                     >
-                        <Ionicons name="log-out-outline" size={20} color={colors.primary} style={{ marginRight: 8 }} />
-                        <Text style={styles.logoutText}>Log out</Text>
+                        {loggingOut ? (
+                            <ActivityIndicator size="small" color={colors.primary} />
+                        ) : (
+                            <>
+                                <Ionicons name="log-out-outline" size={20} color={colors.primary} style={{ marginRight: 8 }} />
+                                <Text style={styles.logoutText}>Log out</Text>
+                            </>
+                        )}
                     </TouchableOpacity>
                 </Animated.View>
             </ScrollView>

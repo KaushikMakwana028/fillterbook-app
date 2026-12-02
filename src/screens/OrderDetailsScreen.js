@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -6,34 +6,59 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
+    ActivityIndicator,
+    RefreshControl,
+    Alert,
+    Linking,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { deleteOrder, fetchOrderDetails } from '../services/orderService';
+import { updateServiceStatus } from '../services/serviceService';
+import { updateEmiStatus } from '../services/emiService';
 
-const SCHEDULED_SERVICES = [
-    { id: '1', name: 'Service #1', date: '27 Oct 2026', status: 'Pending' },
-    { id: '2', name: 'Service #2', date: '27 Jan 2027', status: 'Pending' },
-    { id: '3', name: 'Service #3', date: '27 Apr 2027', status: 'Pending' },
-    { id: '4', name: 'Service #4', date: '27 Jul 2027', status: 'Pending' },
-];
+const formatOrderDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const formatRupees = (amount) => {
+    const num = Number(amount || 0);
+    return `₹${num.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+};
 
 export default function OrderDetailsScreen({ route, navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
 
-    // Fallback data if route.params is empty
-    const order = route?.params?.order || {
-        id: 'ORD-00011',
-        customer: 'Dinesh giri',
-        phone: '9730909972',
-        product: 'Merlin',
-        date: '27 Oct 2026',
-        price: '₹0.00',
-        payment: 'Cash',
-    };
+    const routeOrder = route?.params?.order || null;
+    const routeCustomer = route?.params?.customer || null;
+    const orderId = Number(
+        route?.params?.orderId ||
+        (typeof routeOrder?.id === 'number' ? routeOrder.id : 0) ||
+        0
+    );
+
+    const [order, setOrder] = useState(routeOrder || {});
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [markingId, setMarkingId] = useState(0);
+    const [markingEmiId, setMarkingEmiId] = useState(0);
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
@@ -45,10 +70,136 @@ export default function OrderDetailsScreen({ route, navigation }) {
         ]).start();
     }, []);
 
+    const loadOrder = useCallback(async (isRefresh = false) => {
+        if (!orderId) {
+            setLoading(false);
+            return;
+        }
+        if (isRefresh) setRefreshing(true);
+        else if (!routeOrder) setLoading(true);
+
+        try {
+            const res = await fetchOrderDetails(orderId);
+            if (res?.data) {
+                setOrder(res.data);
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to load order details.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [clearSession, orderId, routeOrder]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadOrder(false);
+        }, [loadOrder])
+    );
+
     const getInitials = (name) => {
-        const parts = name.trim().split(' ');
+        const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
         if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
-        return name.substring(0, 2).toUpperCase();
+        return (parts[0] || 'C').substring(0, 2).toUpperCase();
+    };
+
+    const customerName = order?.customer_name || order?.customer || routeCustomer?.name || 'Customer';
+    const customerPhone = order?.customer_mobile || order?.phone || routeCustomer?.mobile || '-';
+    const customerAddress = order?.customer_address || routeCustomer?.address || '-';
+    const productName = order?.product_name || order?.product || '-';
+    const productModel = order?.product_modal || '-';
+    const orderCode = order?.order_code || (orderId ? `ORD-${String(orderId).padStart(5, '0')}` : String(order?.id || 'ORD'));
+    const purchaseDate = formatOrderDate(order?.date_of_purchase || order?.date || order?.created_at);
+    const priceLabel = typeof order?.price === 'string' && order.price.startsWith('₹')
+        ? order.price
+        : formatRupees(order?.price ?? 0);
+    const isEmi = Number(order?.payment_type) === 1 || String(order?.payment || '').toLowerCase() === 'emi';
+    const paymentLabel = order?.payment_type_label || order?.payment || (isEmi ? 'EMI' : 'Cash');
+
+    const serviceLogs = Array.isArray(order?.service_logs) ? order.service_logs : [];
+    const totalServices = Number(order?.total_services ?? serviceLogs.length ?? 0);
+    const completedServices = Number(
+        order?.completed_services ?? serviceLogs.filter((s) => Number(s.status) === 1).length
+    );
+    const pendingServices = Number(
+        order?.pending_services ?? Math.max(0, totalServices - completedServices)
+    );
+    const completionPct = totalServices > 0 ? Math.round((completedServices / totalServices) * 100) : 0;
+
+    const emiLogs = Array.isArray(order?.emi_logs) ? order.emi_logs : [];
+    const paidEmiCount = emiLogs.filter((e) => Number(e.status) === 1).length;
+    const emiCompletionPct = emiLogs.length > 0 ? Math.round((paidEmiCount / emiLogs.length) * 100) : 0;
+
+    const handleMarkDone = async (serviceId) => {
+        if (!serviceId || markingId) return;
+        setMarkingId(serviceId);
+        try {
+            await updateServiceStatus(serviceId, 1);
+            await loadOrder(false);
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Update Failed', err?.message || 'Unable to update service status.');
+        } finally {
+            setMarkingId(0);
+        }
+    };
+
+    const handleMarkEmiPaid = async (emiId) => {
+        if (!emiId || markingEmiId) return;
+        setMarkingEmiId(emiId);
+        try {
+            await updateEmiStatus(emiId, 1);
+            await loadOrder(false);
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Update Failed', err?.message || 'Unable to mark EMI as paid.');
+        } finally {
+            setMarkingEmiId(0);
+        }
+    };
+
+    const handleWhatsApp = () => {
+        const digits = String(customerPhone).replace(/\D/g, '');
+        if (!digits) return;
+        const waNumber = digits.length === 10 ? `91${digits}` : digits;
+        Linking.openURL(`https://wa.me/${waNumber}`);
+    };
+
+    const handleDelete = () => {
+        if (!orderId) return;
+        Alert.alert(
+            'Delete Order',
+            `Are you sure you want to delete ${orderCode}?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            await deleteOrder(orderId);
+                            navigation.goBack();
+                        } catch (err) {
+                            if (err?.status === 401) {
+                                await clearSession();
+                                return;
+                            }
+                            Alert.alert('Delete Failed', err?.message || 'Unable to delete order.');
+                        }
+                    },
+                },
+            ]
+        );
     };
 
     return (
@@ -70,25 +221,28 @@ export default function OrderDetailsScreen({ route, navigation }) {
 
                     <View style={styles.titleRow}>
                         <View style={styles.avatarWrap}>
-                            <Text style={styles.avatarText}>{getInitials(order.customer)}</Text>
+                            <Text style={styles.avatarText}>{getInitials(customerName)}</Text>
                         </View>
-                        <View>
-                            <Text style={styles.headerTitle}>{order.id}</Text>
-                            <Text style={styles.headerSub}>Order for {order.product} • {order.customer}</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.headerTitle}>{orderCode}</Text>
+                            <Text style={styles.headerSub}>Order for {productName} • {customerName}</Text>
                         </View>
                     </View>
 
                     {/* Action Buttons */}
                     <View style={styles.actionRow}>
-                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnEdit]}>
+                        <TouchableOpacity
+                            style={[styles.actionBtn, styles.actionBtnEdit]}
+                            onPress={() => navigation.navigate('OrderForm', { mode: 'edit', order })}
+                        >
                             <Ionicons name="pencil-outline" size={14} color="#3B82F6" />
                             <Text style={[styles.actionBtnText, { color: '#3B82F6' }]}>Edit Order</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnWhatsapp]}>
+                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnWhatsapp]} onPress={handleWhatsApp}>
                             <Ionicons name="logo-whatsapp" size={14} color="#10B981" />
                             <Text style={[styles.actionBtnText, { color: '#10B981' }]}>WhatsApp</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnDelete]}>
+                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnDelete]} onPress={handleDelete}>
                             <Ionicons name="trash-outline" size={14} color="#EF4444" />
                             <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Delete</Text>
                         </TouchableOpacity>
@@ -99,156 +253,319 @@ export default function OrderDetailsScreen({ route, navigation }) {
             <ScrollView
                 contentContainerStyle={{ paddingBottom: 40 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadOrder(true)}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {/* --- SUMMARY CARDS (Horizontal) --- */}
-                <Animated.View style={[styles.summaryWrapper, { opacity: fadeAnim }]}>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
-                        <View style={styles.summaryCard}>
-                            <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
-                                <Ionicons name="wallet-outline" size={20} color="#0284C7" />
-                            </View>
-                            <View>
-                                <Text style={styles.summaryLabel}>Total Price</Text>
-                                <Text style={styles.summaryValue}>{order.price}</Text>
-                            </View>
-                        </View>
-                        <View style={styles.summaryCard}>
-                            <View style={[styles.summaryIconWrap, { backgroundColor: '#D1FAE5' }]}>
-                                <Ionicons name="checkmark-circle-outline" size={20} color="#059669" />
-                            </View>
-                            <View>
-                                <Text style={styles.summaryLabel}>Services Done</Text>
-                                <Text style={styles.summaryValue}>0 / 4</Text>
-                            </View>
-                        </View>
-                        <View style={styles.summaryCard}>
-                            <View style={[styles.summaryIconWrap, { backgroundColor: '#FEF3C7' }]}>
-                                <Ionicons name="time-outline" size={20} color="#D97706" />
-                            </View>
-                            <View>
-                                <Text style={styles.summaryLabel}>Pending Services</Text>
-                                <Text style={styles.summaryValue}>4</Text>
-                            </View>
-                        </View>
-                    </ScrollView>
-                </Animated.View>
+                {loading && !order?.customer_name && !routeCustomer?.name ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : (
+                    <>
+                        {/* --- SUMMARY CARDS (Horizontal) --- */}
+                        <Animated.View style={[styles.summaryWrapper, { opacity: fadeAnim }]}>
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+                                <View style={styles.summaryCard}>
+                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                        <Ionicons name="wallet-outline" size={20} color="#0284C7" />
+                                    </View>
+                                    <View>
+                                        <Text style={styles.summaryLabel}>Total Price</Text>
+                                        <Text style={styles.summaryValue}>{priceLabel}</Text>
+                                    </View>
+                                </View>
+                                <View style={styles.summaryCard}>
+                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#D1FAE5' }]}>
+                                        <Ionicons name="checkmark-circle-outline" size={20} color="#059669" />
+                                    </View>
+                                    <View>
+                                        <Text style={styles.summaryLabel}>Services Done</Text>
+                                        <Text style={styles.summaryValue}>{completedServices} / {totalServices}</Text>
+                                    </View>
+                                </View>
+                                <View style={styles.summaryCard}>
+                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#FEF3C7' }]}>
+                                        <Ionicons name="time-outline" size={20} color="#D97706" />
+                                    </View>
+                                    <View>
+                                        <Text style={styles.summaryLabel}>Pending Services</Text>
+                                        <Text style={styles.summaryValue}>{pendingServices}</Text>
+                                    </View>
+                                </View>
+                            </ScrollView>
+                        </Animated.View>
 
-                {/* --- INFO CARDS --- */}
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.cardHeader}>
-                        <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
-                            <Ionicons name="person-outline" size={16} color="#0284C7" />
-                        </View>
-                        <Text style={styles.cardTitle}>Customer Information</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Customer Name</Text>
-                        <Text style={styles.listValue}>{order.customer}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Mobile Number</Text>
-                        <Text style={[styles.listValue, { color: '#3B82F6' }]}>{order.phone}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Address</Text>
-                        <Text style={styles.listValue}>Xyx</Text>
-                    </View>
-                </Animated.View>
+                        {/* --- INFO CARDS --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                    <Ionicons name="person-outline" size={16} color="#0284C7" />
+                                </View>
+                                <Text style={styles.cardTitle}>Customer Information</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Customer Name</Text>
+                                <Text style={styles.listValue}>{customerName}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Mobile Number</Text>
+                                <Text style={[styles.listValue, { color: '#3B82F6' }]}>{customerPhone}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Address</Text>
+                                <Text style={styles.listValue}>{customerAddress}</Text>
+                            </View>
+                        </Animated.View>
 
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.cardHeader}>
-                        <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
-                            <Ionicons name="cube-outline" size={16} color="#0284C7" />
-                        </View>
-                        <Text style={styles.cardTitle}>Product Information</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Product Name</Text>
-                        <Text style={styles.listValue}>{order.product}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Model</Text>
-                        <Text style={styles.listValue}>-</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Sell Price</Text>
-                        <Text style={[styles.listValue, { color: '#3B82F6' }]}>{order.price}</Text>
-                    </View>
-                </Animated.View>
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                    <Ionicons name="cube-outline" size={16} color="#0284C7" />
+                                </View>
+                                <Text style={styles.cardTitle}>Product Information</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Product Name</Text>
+                                <Text style={styles.listValue}>{productName}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Model</Text>
+                                <Text style={styles.listValue}>{productModel}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Sell Price</Text>
+                                <Text style={[styles.listValue, { color: '#3B82F6' }]}>{priceLabel}</Text>
+                            </View>
+                        </Animated.View>
 
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.cardHeader}>
-                        <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
-                            <Ionicons name="card-outline" size={16} color="#0284C7" />
-                        </View>
-                        <Text style={styles.cardTitle}>Payment Information</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Purchase Date</Text>
-                        <Text style={styles.listValue}>{order.date}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Payment Mode</Text>
-                        <View style={styles.badgeGreen}>
-                            <View style={styles.badgeDotGreen} />
-                            <Text style={styles.badgeTextGreen}>Full Payment ({order.payment})</Text>
-                        </View>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Status</Text>
-                        <View style={styles.badgeGreen}>
-                            <View style={styles.badgeDotGreen} />
-                            <Text style={styles.badgeTextGreen}>Paid</Text>
-                        </View>
-                    </View>
-                </Animated.View>
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                    <Ionicons name="card-outline" size={16} color="#0284C7" />
+                                </View>
+                                <Text style={styles.cardTitle}>Payment Information</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Purchase Date</Text>
+                                <Text style={styles.listValue}>{purchaseDate}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Payment Mode</Text>
+                                <View style={isEmi ? styles.badgeBlue : styles.badgeGreen}>
+                                    {!isEmi ? <View style={styles.badgeDotGreen} /> : null}
+                                    <Text style={isEmi ? styles.badgeTextBlue : styles.badgeTextGreen}>{paymentLabel}</Text>
+                                </View>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Down Payment</Text>
+                                <Text style={styles.listValue}>{formatRupees(order?.down_payment ?? 0)}</Text>
+                            </View>
+                            {isEmi ? (
+                                <>
+                                    <View style={styles.listRow}>
+                                        <Text style={styles.listLabel}>Monthly EMI</Text>
+                                        <Text style={[styles.listValue, { color: '#3B82F6' }]}>
+                                            {formatRupees(order?.emi_amount ?? 0)}/mo
+                                        </Text>
+                                    </View>
+                                    <View style={styles.listRow}>
+                                        <Text style={styles.listLabel}>EMI Duration</Text>
+                                        <Text style={styles.listValue}>{order?.emi_duration || emiLogs.length || 0} Months</Text>
+                                    </View>
+                                </>
+                            ) : null}
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Status</Text>
+                                <View style={styles.badgeGreen}>
+                                    <View style={styles.badgeDotGreen} />
+                                    <Text style={styles.badgeTextGreen}>
+                                        {isEmi && emiLogs.length > 0 ? `${paidEmiCount}/${emiLogs.length} Paid` : 'Recorded'}
+                                    </Text>
+                                </View>
+                            </View>
+                        </Animated.View>
 
-                {/* --- SERVICE SCHEDULE --- */}
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.scheduleHeaderRow}>
-                        <View style={styles.cardHeader}>
-                            <Ionicons name="construct-outline" size={16} color="#0284C7" />
-                            <Text style={[styles.cardTitle, { marginLeft: 8 }]}>Service Schedule</Text>
-                        </View>
-                        <View style={styles.badgeBlue}>
-                            <Text style={styles.badgeTextBlue}>4 Scheduled Services</Text>
-                        </View>
-                    </View>
+                        {/* --- EMI INSTALLMENT SCHEDULE --- */}
+                        {isEmi || emiLogs.length > 0 ? (
+                            <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                                <View style={styles.scheduleHeaderRow}>
+                                    <View style={[styles.cardHeader, { marginBottom: 0 }]}>
+                                        <Ionicons name="wallet-outline" size={16} color="#0284C7" />
+                                        <Text style={[styles.cardTitle, { marginLeft: 8 }]}>EMI Installment Schedule</Text>
+                                    </View>
+                                    <View style={styles.badgeBlue}>
+                                        <Text style={styles.badgeTextBlue}>
+                                            {emiLogs.length} {emiLogs.length === 1 ? 'EMI' : 'EMIs'}
+                                        </Text>
+                                    </View>
+                                </View>
 
-                    {/* Progress Bar */}
-                    <View style={styles.progressContainer}>
-                        <Text style={styles.progressTextLabel}>Overall Completion</Text>
-                        <Text style={styles.progressTextValue}>0 of 4 (0%)</Text>
-                        <View style={styles.progressBarBg}>
-                            <View style={[styles.progressBarFill, { width: '0%' }]} />
-                        </View>
-                    </View>
+                                <View style={[styles.progressContainer, { marginTop: 14 }]}>
+                                    <Text style={styles.progressTextLabel}>Payment Completion</Text>
+                                    <Text style={styles.progressTextValue}>
+                                        {paidEmiCount} of {emiLogs.length} ({emiCompletionPct}%)
+                                    </Text>
+                                    <View style={styles.progressBarBg}>
+                                        <View style={[styles.progressBarFill, { width: `${emiCompletionPct}%`, backgroundColor: '#10B981' }]} />
+                                    </View>
+                                </View>
 
-                    {/* Schedule List */}
-                    {SCHEDULED_SERVICES.map((service) => (
-                        <View key={service.id} style={styles.serviceItem}>
-                            <View style={styles.serviceHeader}>
-                                <Text style={styles.serviceName}>{service.name}</Text>
-                                <View style={styles.badgeOrange}>
-                                    <View style={styles.badgeDotOrange} />
-                                    <Text style={styles.badgeTextOrange}>{service.status}</Text>
+                                {emiLogs.length === 0 ? (
+                                    <Text style={[styles.dateText, { textAlign: 'center', marginLeft: 0 }]}>
+                                        No EMI installments recorded for this order.
+                                    </Text>
+                                ) : (
+                                    emiLogs.map((emi) => {
+                                        const isPaid = Number(emi.status) === 1;
+                                        const isMarkingEmi = markingEmiId === emi.id;
+                                        return (
+                                            <TouchableOpacity
+                                                key={emi.id}
+                                                activeOpacity={0.75}
+                                                style={styles.serviceItem}
+                                                onPress={() =>
+                                                    navigation.navigate('EmiDetails', {
+                                                        emiId: emi.id,
+                                                        emi: {
+                                                            ...emi,
+                                                            customer_name: customerName,
+                                                            customer_mobile: customerPhone,
+                                                            customer_address: customerAddress,
+                                                            product_name: productName,
+                                                            product_modal: productModel,
+                                                            emi_amount: order?.emi_amount ?? 0,
+                                                            emi_duration: order?.emi_duration ?? emiLogs.length,
+                                                            price: order?.price ?? 0,
+                                                            down_payment: order?.down_payment ?? 0,
+                                                            date_of_purchase: order?.date_of_purchase ?? null,
+                                                        },
+                                                    })
+                                                }
+                                            >
+                                                <View style={styles.serviceHeader}>
+                                                    <View>
+                                                        <Text style={styles.serviceName}>EMI #{emi.emi_number}</Text>
+                                                        <Text style={[styles.dateText, { marginLeft: 0, marginTop: 2 }]}>
+                                                            {formatRupees(order?.emi_amount ?? 0)}
+                                                        </Text>
+                                                    </View>
+                                                    <View style={isPaid ? styles.badgeGreen : styles.badgeOrange}>
+                                                        <View style={isPaid ? styles.badgeDotGreen : styles.badgeDotOrange} />
+                                                        <Text style={isPaid ? styles.badgeTextGreen : styles.badgeTextOrange}>
+                                                            {isPaid ? 'Paid' : 'Pending'}
+                                                        </Text>
+                                                    </View>
+                                                </View>
+
+                                                <View style={styles.serviceFooter}>
+                                                    <View style={styles.dateWrap}>
+                                                        <Ionicons name="calendar-outline" size={14} color={colors.muted} />
+                                                        <Text style={styles.dateText}>{formatOrderDate(emi.emi_date)}</Text>
+                                                    </View>
+                                                    {!isPaid ? (
+                                                        <TouchableOpacity
+                                                            style={[styles.markDoneBtn, { backgroundColor: '#10B981' }]}
+                                                            disabled={isMarkingEmi}
+                                                            onPress={() => handleMarkEmiPaid(emi.id)}
+                                                        >
+                                                            {isMarkingEmi ? (
+                                                                <ActivityIndicator size="small" color={colors.white} />
+                                                            ) : (
+                                                                <>
+                                                                    <Ionicons name="checkmark" size={14} color={colors.white} />
+                                                                    <Text style={styles.markDoneText}>Mark Paid</Text>
+                                                                </>
+                                                            )}
+                                                        </TouchableOpacity>
+                                                    ) : null}
+                                                </View>
+                                            </TouchableOpacity>
+                                        );
+                                    })
+                                )}
+                            </Animated.View>
+                        ) : null}
+
+                        {/* --- SERVICE SCHEDULE --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.scheduleHeaderRow}>
+                                <View style={[styles.cardHeader, { marginBottom: 0 }]}>
+                                    <Ionicons name="construct-outline" size={16} color="#0284C7" />
+                                    <Text style={[styles.cardTitle, { marginLeft: 8 }]}>Service Schedule</Text>
+                                </View>
+                                <View style={styles.badgeBlue}>
+                                    <Text style={styles.badgeTextBlue}>
+                                        {totalServices} {totalServices === 1 ? 'Service' : 'Services'}
+                                    </Text>
                                 </View>
                             </View>
 
-                            <View style={styles.serviceFooter}>
-                                <View style={styles.dateWrap}>
-                                    <Ionicons name="calendar-outline" size={14} color={colors.muted} />
-                                    <Text style={styles.dateText}>{service.date}</Text>
+                            {/* Progress Bar */}
+                            <View style={[styles.progressContainer, { marginTop: 14 }]}>
+                                <Text style={styles.progressTextLabel}>Overall Completion</Text>
+                                <Text style={styles.progressTextValue}>
+                                    {completedServices} of {totalServices} ({completionPct}%)
+                                </Text>
+                                <View style={styles.progressBarBg}>
+                                    <View style={[styles.progressBarFill, { width: `${completionPct}%` }]} />
                                 </View>
-                                <TouchableOpacity style={styles.markDoneBtn}>
-                                    <Ionicons name="checkmark" size={14} color={colors.white} />
-                                    <Text style={styles.markDoneText}>Mark Done</Text>
-                                </TouchableOpacity>
                             </View>
-                        </View>
-                    ))}
-                </Animated.View>
 
+                            {/* Schedule List */}
+                            {serviceLogs.length === 0 ? (
+                                <Text style={[styles.dateText, { textAlign: 'center', marginLeft: 0 }]}>
+                                    No scheduled services for this order.
+                                </Text>
+                            ) : (
+                                serviceLogs.map((service) => {
+                                    const isDone = Number(service.status) === 1;
+                                    const isMarking = markingId === service.id;
+                                    return (
+                                        <View key={service.id} style={styles.serviceItem}>
+                                            <View style={styles.serviceHeader}>
+                                                <Text style={styles.serviceName}>Service #{service.service_number}</Text>
+                                                <View style={isDone ? styles.badgeGreen : styles.badgeOrange}>
+                                                    <View style={isDone ? styles.badgeDotGreen : styles.badgeDotOrange} />
+                                                    <Text style={isDone ? styles.badgeTextGreen : styles.badgeTextOrange}>
+                                                        {isDone ? 'Done' : 'Pending'}
+                                                    </Text>
+                                                </View>
+                                            </View>
+
+                                            <View style={styles.serviceFooter}>
+                                                <View style={styles.dateWrap}>
+                                                    <Ionicons name="calendar-outline" size={14} color={colors.muted} />
+                                                    <Text style={styles.dateText}>{formatOrderDate(service.service_date)}</Text>
+                                                </View>
+                                                {!isDone ? (
+                                                    <TouchableOpacity
+                                                        style={styles.markDoneBtn}
+                                                        disabled={isMarking}
+                                                        onPress={() => handleMarkDone(service.id)}
+                                                    >
+                                                        {isMarking ? (
+                                                            <ActivityIndicator size="small" color={colors.white} />
+                                                        ) : (
+                                                            <>
+                                                                <Ionicons name="checkmark" size={14} color={colors.white} />
+                                                                <Text style={styles.markDoneText}>Mark Done</Text>
+                                                            </>
+                                                        )}
+                                                    </TouchableOpacity>
+                                                ) : null}
+                                            </View>
+                                        </View>
+                                    );
+                                })
+                            )}
+                        </Animated.View>
+                    </>
+                )}
             </ScrollView>
         </View>
     );

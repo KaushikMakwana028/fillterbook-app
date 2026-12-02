@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -6,14 +6,18 @@ import {
     StyleSheet,
     Animated,
     TouchableOpacity,
-    Dimensions
+    Dimensions,
+    RefreshControl,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { fetchDashboard } from '../services/homeService';
 
 const { width } = Dimensions.get('window');
 const CARD_MARGIN = 10;
@@ -23,47 +27,97 @@ const CARD_WIDTH = (width - 40 - CARD_MARGIN) / 2;
 // Fixed height for the chart bars area
 const CHART_HEIGHT = 160;
 
-// ---- Dummy Data ----
-const USER_NAME = 'Sahil';
-
-const STATS = [
-    { id: '1', label: 'Total customers', value: '7', sub: 'added this month', icon: 'people-outline', color: '#3B82F6' },
-    { id: '2', label: 'Total complaints', value: '0', sub: '0 open • 0 resolved', icon: 'warning-outline', color: '#F59E0B' },
-    { id: '3', label: 'Total orders', value: '11', sub: 'placed this month', icon: 'cart-outline', color: '#10B981' },
-    { id: '4', label: 'AMC contracts', value: '2', sub: '2 active • 0 renewals due', icon: 'shield-checkmark-outline', color: '#8B5CF6' },
-];
-
-const CHART_DATA = [
-    { month: 'Jul', revenue: 30, orders: 2 },
-    { month: 'Aug', revenue: 50, orders: 3 },
-    { month: 'Sep', revenue: 100, orders: 5 },
-    { month: 'Oct', revenue: 20, orders: 1 },
-    { month: 'Nov', revenue: 25, orders: 2 },
-    { month: 'Dec', revenue: 40, orders: 3 },
-];
-
-const RECENT_COMPLAINTS = [
-    { id: '#1', customer: 'Test', phone: '8128977777', product: 'Aqua guard01', issue: 'Water leakage', status: 'In Progress', statusColor: '#F59E0B' },
-];
-
 const QUICK_ACTIONS = [
-    { id: '1', label: 'Add customer', icon: 'person-add-outline' },
-    { id: '2', label: 'New order', icon: 'cart-outline' },
-    { id: '3', label: 'Log complaint', icon: 'warning-outline' },
-    { id: '4', label: 'Schedule service', icon: 'calendar-outline' },
+    { id: '1', label: 'Add customer', icon: 'person-add-outline', route: 'Customers' },
+    { id: '2', label: 'New order', icon: 'cart-outline', route: 'Orders' },
+    { id: '3', label: 'Log complaint', icon: 'warning-outline', route: null },
+    { id: '4', label: 'Schedule service', icon: 'calendar-outline', route: 'Services' },
 ];
+
+const DEFAULT_MONTHS = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const getGreeting = () => {
+    const hour = new Date().getHours();
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+};
+
+const formatRupeeShort = (value) => {
+    const num = Math.round(Number(value) || 0);
+    if (num >= 100000) return `₹${(num / 100000).toFixed(1).replace(/\.0$/, '')}L`;
+    if (num >= 1000) return `₹${Math.round(num / 1000)}k`;
+    return `₹${num}`;
+};
+
+const getSixMonthChart = (monthlyChart) => {
+    const list = Array.isArray(monthlyChart) ? monthlyChart : [];
+    if (list.length === 0) {
+        const year = new Date().getFullYear();
+        return DEFAULT_MONTHS.map((m, idx) => ({
+            month: m,
+            year_month: `${year}-${String(idx + 7).padStart(2, '0')}`,
+            orders: 0,
+            revenue: 0,
+        }));
+    }
+
+    const normalized = list.map((item) => ({
+        month: item.month || '',
+        year_month: item.year_month || '',
+        orders: Number(item.orders) || 0,
+        revenue: Number(item.revenue) || 0,
+    }));
+
+    if (normalized.length <= 6) {
+        return normalized;
+    }
+
+    const currentYm = new Date().toISOString().slice(0, 7);
+    const currentIdx = normalized.findIndex((m) => m.year_month === currentYm);
+    if (currentIdx >= 0) {
+        const start = Math.max(0, Math.min(currentIdx - 5, normalized.length - 6));
+        return normalized.slice(start, start + 6);
+    }
+
+    return normalized.slice(-6);
+};
+
+const getComplaintStatusColor = (status, label) => {
+    const text = String(label || '').toLowerCase();
+    if (status === 0 || status === 2 || text.includes('resolved') || text.includes('solved') || text.includes('completed')) {
+        return '#10B981';
+    }
+    if (status === 3 || text.includes('reject')) {
+        return '#EF4444';
+    }
+    return '#F59E0B';
+};
 
 export default function HomeScreen({ navigation }) {
     const insets = useSafeAreaInsets();
-    const [selectedBar, setSelectedBar] = useState(2); // Default to the highest bar (Sep)
+    const { user: authUser, clearSession } = useAuth();
+    const [selectedBar, setSelectedBar] = useState(0);
+    const [dashboard, setDashboard] = useState(null);
+    const [refreshing, setRefreshing] = useState(false);
 
     // Animation values
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
     const staggerAnims = useRef(Array.from({ length: 10 }, () => new Animated.Value(0))).current;
 
-    // Chart bar animations
-    const barAnims = useRef(CHART_DATA.map(() => new Animated.Value(0))).current;
+    // Chart bar animations (6 visible bars)
+    const barAnims = useRef(Array.from({ length: 6 }, () => new Animated.Value(0))).current;
+
+    const animateBars = useCallback(() => {
+        barAnims.forEach((anim) => anim.setValue(0));
+        Animated.stagger(
+            100,
+            barAnims.map((anim) =>
+                Animated.spring(anim, { toValue: 1, friction: 6, tension: 40, useNativeDriver: false })
+            )
+        ).start();
+    }, [barAnims]);
 
     useEffect(() => {
         // 1. Initial fade and slide
@@ -81,13 +135,109 @@ export default function HomeScreen({ navigation }) {
         ).start();
 
         // 3. Animate the chart bars growing up (must be native driver: false for height)
-        Animated.stagger(
-            100,
-            barAnims.map((anim) =>
-                Animated.spring(anim, { toValue: 1, friction: 6, tension: 40, useNativeDriver: false })
-            )
-        ).start();
+        animateBars();
     }, []);
+
+    const loadDashboard = useCallback(async (isRefresh = false) => {
+        if (isRefresh) setRefreshing(true);
+
+        try {
+            const res = await fetchDashboard();
+            const data = res?.data || null;
+            if (data) {
+                setDashboard(data);
+                const sixMonths = getSixMonthChart(data.monthly_chart);
+                let bestIdx = sixMonths.length - 1;
+                let maxRev = -1;
+                sixMonths.forEach((item, idx) => {
+                    if (item.revenue > maxRev) {
+                        maxRev = item.revenue;
+                        bestIdx = idx;
+                    }
+                });
+                if (bestIdx >= 0) setSelectedBar(bestIdx);
+                animateBars();
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            console.warn('Dashboard load error:', err?.message || err);
+        } finally {
+            if (isRefresh) setRefreshing(false);
+        }
+    }, [animateBars, clearSession]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadDashboard(false);
+        }, [loadDashboard])
+    );
+
+    const summary = dashboard?.summary || {};
+    const userName = dashboard?.user?.name || authUser?.name || 'User';
+    const todayServices = Number(summary.today_services ?? 0);
+    const pendingServices = Number(summary.this_month_pending_services ?? 0);
+    const unreadNotifications = Number(summary.unread_notifications ?? 0);
+
+    const stats = [
+        {
+            id: '1',
+            label: 'Total customers',
+            value: String(summary.customers ?? 0),
+            sub: `${summary.this_month_customers ?? 0} added this month`,
+            icon: 'people-outline',
+            color: '#3B82F6',
+        },
+        {
+            id: '2',
+            label: 'Total complaints',
+            value: String(summary.total_complaints ?? 0),
+            sub: `${summary.complaints ?? 0} open • ${summary.resolved_complaints ?? 0} resolved`,
+            icon: 'warning-outline',
+            color: '#F59E0B',
+        },
+        {
+            id: '3',
+            label: 'Total orders',
+            value: String(summary.orders ?? 0),
+            sub: `${summary.this_month_orders ?? 0} placed this month`,
+            icon: 'cart-outline',
+            color: '#10B981',
+        },
+        {
+            id: '4',
+            label: 'AMC contracts',
+            value: String(summary.amc ?? 0),
+            sub: `${summary.active_amc ?? 0} active • ${summary.amc_renewals_due ?? 0} renewals due`,
+            icon: 'shield-checkmark-outline',
+            color: '#8B5CF6',
+        },
+    ];
+
+    const chartData = getSixMonthChart(dashboard?.monthly_chart);
+    const safeSelectedBar = Math.min(Math.max(selectedBar, 0), Math.max(0, chartData.length - 1));
+    const activeBar = chartData[safeSelectedBar] || { month: '', year_month: '', revenue: 0, orders: 0 };
+    const maxRevenue = Math.max(...chartData.map((d) => d.revenue), 0);
+    const chartScaleMax = maxRevenue > 0 ? maxRevenue : 20000;
+    const activeYear = (activeBar.year_month || '').slice(0, 4) || String(new Date().getFullYear());
+
+    const recentComplaints = (Array.isArray(dashboard?.latest_complaints) ? dashboard.latest_complaints : []).map((item) => ({
+        id: `#${item.id}`,
+        customer: item.name || 'Customer',
+        phone: item.mobile || '-',
+        product: item.product_name || 'Product',
+        issue: item.issue || item.complain_details || '-',
+        status: item.status_label || 'Pending',
+        statusColor: getComplaintStatusColor(item.status, item.status_label),
+    }));
+
+    const totalComplaintsCount = Number(summary.total_complaints ?? 0);
+    const openComplaintsCount = Number(summary.complaints ?? 0);
+    const resolvedComplaintsCount = Number(summary.resolved_complaints ?? 0);
+    const amcActiveRate = Math.min(100, Math.max(0, Number(summary.amc_active_rate ?? 0)));
+    const activeAmcCount = Number(summary.active_amc ?? 0);
 
     // Helper for staggered cards
     const getStaggerStyle = (index) => ({
@@ -108,6 +258,13 @@ export default function HomeScreen({ navigation }) {
             <ScrollView
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 40 }}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadDashboard(true)}
+                        tintColor={colors.white}
+                    />
+                }
             >
                 {/* --- HEADER --- */}
                 <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
@@ -119,16 +276,15 @@ export default function HomeScreen({ navigation }) {
                     >
                         <View style={styles.headerRow}>
                             <View>
-                                <Text style={styles.hello}>Good afternoon, {USER_NAME}</Text>
-                                <Text style={styles.helloSub}>0 service jobs today, 30 pending services</Text>
+                                <Text style={styles.hello}>{getGreeting()}, {userName}</Text>
+                                <Text style={styles.helloSub}>{todayServices} service jobs today, {pendingServices} pending services</Text>
                             </View>
                             <TouchableOpacity
                                 style={styles.headerIconBtn}
                                 onPress={() => navigation.navigate('Notifications')}
                             >
                                 <Ionicons name="notifications-outline" size={22} color={colors.white} />
-                                {/* Optional: add a small red badge indicator if there are unread notifications */}
-                                <View style={styles.notificationBadge} />
+                                {unreadNotifications > 0 ? <View style={styles.notificationBadge} /> : null}
                             </TouchableOpacity>
                         </View>
                     </LinearGradient>
@@ -136,7 +292,7 @@ export default function HomeScreen({ navigation }) {
 
                 {/* --- STATS 2x2 GRID --- */}
                 <View style={styles.statsGrid}>
-                    {STATS.map((s, i) => (
+                    {stats.map((s, i) => (
                         <Animated.View key={s.id} style={[styles.statCard, getStaggerStyle(i)]}>
                             <View style={styles.statHeader}>
                                 <View style={[styles.statIconWrap, { backgroundColor: s.color + '15' }]}>
@@ -162,22 +318,24 @@ export default function HomeScreen({ navigation }) {
                     <View style={styles.chartArea}>
                         {/* Y-Axis Labels */}
                         <View style={styles.chartYAxis}>
-                            <Text style={styles.chartAxisText}>₹20k</Text>
-                            <Text style={styles.chartAxisText}>₹13k</Text>
-                            <Text style={styles.chartAxisText}>₹7k</Text>
+                            <Text style={styles.chartAxisText}>{formatRupeeShort(chartScaleMax)}</Text>
+                            <Text style={styles.chartAxisText}>{formatRupeeShort((chartScaleMax * 2) / 3)}</Text>
+                            <Text style={styles.chartAxisText}>{formatRupeeShort(chartScaleMax / 3)}</Text>
                             <Text style={styles.chartAxisText}>₹0</Text>
                         </View>
 
                         {/* Animated Bars */}
                         <View style={styles.chartBars}>
-                            {CHART_DATA.map((data, i) => {
-                                const isSelected = selectedBar === i;
-                                // Calculate pixel height based on max revenue (100)
-                                const targetHeight = (data.revenue / 100) * CHART_HEIGHT;
+                            {chartData.map((data, i) => {
+                                const isSelected = safeSelectedBar === i;
+                                const targetHeight = chartScaleMax > 0
+                                    ? Math.min(CHART_HEIGHT, (data.revenue / chartScaleMax) * CHART_HEIGHT)
+                                    : 0;
+                                const barAnim = barAnims[i] || barAnims[0];
 
                                 return (
                                     <TouchableOpacity
-                                        key={i}
+                                        key={data.year_month || i}
                                         style={styles.barWrap}
                                         activeOpacity={0.8}
                                         onPress={() => setSelectedBar(i)}
@@ -186,7 +344,7 @@ export default function HomeScreen({ navigation }) {
                                             style={[
                                                 styles.bar,
                                                 {
-                                                    height: barAnims[i].interpolate({
+                                                    height: barAnim.interpolate({
                                                         inputRange: [0, 1],
                                                         outputRange: [0, targetHeight] // Animating pixel height
                                                     }),
@@ -207,17 +365,17 @@ export default function HomeScreen({ navigation }) {
                     <View style={styles.chartInfoBox}>
                         <View style={styles.chartInfoItem}>
                             <Text style={styles.chartInfoLabel}>Revenue</Text>
-                            <Text style={styles.chartInfoValue}>₹{(CHART_DATA[selectedBar].revenue * 1000).toLocaleString()}</Text>
+                            <Text style={styles.chartInfoValue}>₹{Math.round(activeBar.revenue || 0).toLocaleString('en-IN')}</Text>
                         </View>
                         <View style={styles.chartInfoDivider} />
                         <View style={styles.chartInfoItem}>
                             <Text style={styles.chartInfoLabel}>Orders</Text>
-                            <Text style={styles.chartInfoValue}>{CHART_DATA[selectedBar].orders}</Text>
+                            <Text style={styles.chartInfoValue}>{activeBar.orders}</Text>
                         </View>
                         <View style={styles.chartInfoDivider} />
                         <View style={styles.chartInfoItem}>
                             <Text style={styles.chartInfoLabel}>Month</Text>
-                            <Text style={styles.chartInfoValue}>{CHART_DATA[selectedBar].month} 2026</Text>
+                            <Text style={styles.chartInfoValue}>{activeBar.month} {activeYear}</Text>
                         </View>
                     </View>
                 </Animated.View>
@@ -232,19 +390,19 @@ export default function HomeScreen({ navigation }) {
                         </View>
                         <View style={styles.donutWrap}>
                             <View style={styles.donut}>
-                                <Text style={styles.donutValue}>1</Text>
+                                <Text style={styles.donutValue}>{totalComplaintsCount}</Text>
                                 <Text style={styles.donutLabel}>total</Text>
                             </View>
                         </View>
                         <View style={styles.legendRow}>
                             <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
                             <Text style={styles.legendText}>Open</Text>
-                            <Text style={styles.legendValue}>0</Text>
+                            <Text style={styles.legendValue}>{openComplaintsCount}</Text>
                         </View>
                         <View style={styles.legendRow}>
                             <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
-                            <Text style={styles.legendText}>In progress</Text>
-                            <Text style={styles.legendValue}>1</Text>
+                            <Text style={styles.legendText}>Resolved</Text>
+                            <Text style={styles.legendValue}>{resolvedComplaintsCount}</Text>
                         </View>
                     </Animated.View>
 
@@ -255,7 +413,11 @@ export default function HomeScreen({ navigation }) {
                         </View>
                         <View style={styles.actionGrid}>
                             {QUICK_ACTIONS.map((act) => (
-                                <TouchableOpacity key={act.id} style={styles.actionBtn}>
+                                <TouchableOpacity
+                                    key={act.id}
+                                    style={styles.actionBtn}
+                                    onPress={() => act.route && navigation.navigate(act.route)}
+                                >
                                     <Ionicons name={act.icon} size={18} color={colors.primary} />
                                     <Text style={styles.actionText} numberOfLines={1}>{act.label}</Text>
                                 </TouchableOpacity>
@@ -270,21 +432,27 @@ export default function HomeScreen({ navigation }) {
                         <Text style={styles.cardTitle}>Recent complaints</Text>
                         <TouchableOpacity><Text style={styles.linkText}>View all</Text></TouchableOpacity>
                     </View>
-                    {RECENT_COMPLAINTS.map((item, i) => (
-                        <View key={i} style={styles.complaintRow}>
-                            <View style={styles.complaintInfo}>
-                                <Text style={styles.complaintId}>{item.id} <Text style={styles.complaintCustomer}>{item.customer}</Text></Text>
-                                <Text style={styles.complaintSub}>{item.phone}</Text>
-                            </View>
-                            <View style={styles.complaintDetails}>
-                                <Text style={styles.complaintProduct}>{item.product}</Text>
-                                <Text style={styles.complaintSub}>{item.issue}</Text>
-                            </View>
-                            <View style={[styles.statusBadge, { backgroundColor: item.statusColor + '20' }]}>
-                                <Text style={[styles.statusText, { color: item.statusColor }]}>{item.status}</Text>
-                            </View>
+                    {recentComplaints.length === 0 ? (
+                        <View style={[styles.complaintRow, { borderBottomWidth: 0 }]}>
+                            <Text style={styles.complaintSub}>No recent complaints</Text>
                         </View>
-                    ))}
+                    ) : (
+                        recentComplaints.map((item, i) => (
+                            <View key={item.id || i} style={[styles.complaintRow, i === recentComplaints.length - 1 && { borderBottomWidth: 0 }]}>
+                                <View style={styles.complaintInfo}>
+                                    <Text style={styles.complaintId}>{item.id} <Text style={styles.complaintCustomer}>{item.customer}</Text></Text>
+                                    <Text style={styles.complaintSub}>{item.phone}</Text>
+                                </View>
+                                <View style={styles.complaintDetails}>
+                                    <Text style={styles.complaintProduct}>{item.product}</Text>
+                                    <Text style={styles.complaintSub}>{item.issue}</Text>
+                                </View>
+                                <View style={[styles.statusBadge, { backgroundColor: item.statusColor + '20' }]}>
+                                    <Text style={[styles.statusText, { color: item.statusColor }]}>{item.status}</Text>
+                                </View>
+                            </View>
+                        ))
+                    )}
                 </Animated.View>
 
                 {/* --- AMC HEALTH --- */}
@@ -292,16 +460,16 @@ export default function HomeScreen({ navigation }) {
                     <View style={styles.cardHeader}>
                         <Text style={styles.cardTitle}>AMC health</Text>
                     </View>
-                    <Text style={styles.healthValue}>100% <Text style={styles.healthLabel}>active contract rate</Text></Text>
+                    <Text style={styles.healthValue}>{amcActiveRate}% <Text style={styles.healthLabel}>active contract rate</Text></Text>
                     <View style={styles.progressBarBg}>
-                        <View style={[styles.progressBarFill, { width: '100%' }]} />
+                        <View style={[styles.progressBarFill, { width: `${amcActiveRate}%` }]} />
                     </View>
                     <View style={styles.healthRow}>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                             <View style={[styles.legendDot, { backgroundColor: '#10B981', marginRight: 8 }]} />
                             <Text style={styles.legendText}>Active contracts</Text>
                         </View>
-                        <Text style={styles.healthValueSmall}>2</Text>
+                        <Text style={styles.healthValueSmall}>{activeAmcCount}</Text>
                     </View>
                 </Animated.View>
 

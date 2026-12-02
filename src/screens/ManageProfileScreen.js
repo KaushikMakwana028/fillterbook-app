@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
     View,
     Text,
@@ -9,27 +9,38 @@ import {
     Animated,
     KeyboardAvoidingView,
     Platform,
+    Alert,
+    ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { fetchProfile, updateProfile } from '../services/profileService';
+
+const mapProfileToForm = (profile) => ({
+    storeName: profile?.store_name || '',
+    fullName: profile?.name || '',
+    email: profile?.email || '',
+    phone: profile?.mobile || '',
+    address: profile?.address || '',
+    instagram: profile?.instagram || '',
+    facebook: profile?.facebook || '',
+});
 
 export default function ManageProfileScreen({ navigation }) {
     const insets = useSafeAreaInsets();
+    const { user: authUser, updateUser, clearSession } = useAuth();
 
     // Form State
-    const [form, setForm] = useState({
-        storeName: 'Sahil Filter',
-        fullName: 'Sahil',
-        email: 'sahil@gmail.com',
-        phone: '8128966157',
-        address: 'Ahmedabad, Gujarat, India',
-        instagram: '',
-        facebook: '',
-    });
+    const [form, setForm] = useState(() => mapProfileToForm(authUser));
+    const [initialForm, setInitialForm] = useState(() => mapProfileToForm(authUser));
+    const [isActive, setIsActive] = useState(authUser?.is_active !== false);
+    const [saving, setSaving] = useState(false);
 
     // Animation
     const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -42,14 +53,86 @@ export default function ManageProfileScreen({ navigation }) {
         ]).start();
     }, []);
 
+    const loadProfile = useCallback(async () => {
+        try {
+            if (authUser) {
+                const mapped = mapProfileToForm(authUser);
+                setForm(mapped);
+                setInitialForm(mapped);
+                if (typeof authUser.is_active === 'boolean') {
+                    setIsActive(authUser.is_active);
+                }
+            }
+
+            const res = await fetchProfile();
+            const profile = res?.data;
+            if (profile) {
+                const mapped = mapProfileToForm(profile);
+                setForm(mapped);
+                setInitialForm(mapped);
+                setIsActive(profile.is_active !== false);
+                await updateUser(profile);
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            console.warn('ManageProfile load error:', err?.message || err);
+        }
+    }, [authUser, clearSession, updateUser]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadProfile();
+        }, [loadProfile])
+    );
+
     const handleChange = (key, value) => {
         setForm((prev) => ({ ...prev, [key]: value }));
     };
 
-    const handleSave = () => {
-        // Add API call to save data here
-        console.log('Saved:', form);
-        navigation.goBack();
+    const handleReset = () => {
+        setForm(initialForm);
+    };
+
+    const handleSave = async () => {
+        if (!form.storeName.trim() || !form.fullName.trim() || !form.email.trim()) {
+            Alert.alert('Required Fields', 'Please enter store name, full name, and email address.');
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const res = await updateProfile({
+                name: form.fullName.trim(),
+                store_name: form.storeName.trim(),
+                email: form.email.trim(),
+                mobile: form.phone.trim(),
+                address: form.address.trim(),
+                instagram: form.instagram.trim(),
+                facebook: form.facebook.trim(),
+            });
+
+            if (res?.data) {
+                const mapped = mapProfileToForm(res.data);
+                setForm(mapped);
+                setInitialForm(mapped);
+                await updateUser(res.data);
+            }
+
+            Alert.alert('Profile Updated', res?.message || 'Your profile has been updated.', [
+                { text: 'OK', onPress: () => navigation.goBack() },
+            ]);
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Update Failed', err?.message || 'Unable to update profile right now.');
+        } finally {
+            setSaving(false);
+        }
     };
 
     return (
@@ -83,12 +166,12 @@ export default function ManageProfileScreen({ navigation }) {
                                 <Ionicons name="camera" size={14} color={colors.primary} />
                             </View>
                         </View>
-                        <Text style={styles.profileName}>{form.storeName}</Text>
-                        <Text style={styles.profileSub}>{form.fullName}</Text>
+                        <Text style={styles.profileName}>{form.storeName || '-'}</Text>
+                        <Text style={styles.profileSub}>{form.fullName || '-'}</Text>
 
                         <View style={styles.statusBadge}>
                             <View style={styles.statusDot} />
-                            <Text style={styles.statusText}>Active</Text>
+                            <Text style={styles.statusText}>{isActive ? 'Active' : 'Inactive'}</Text>
                         </View>
 
                         {/* Profile Info List */}
@@ -99,7 +182,7 @@ export default function ManageProfileScreen({ navigation }) {
                                 </View>
                                 <View>
                                     <Text style={styles.infoLabel}>EMAIL</Text>
-                                    <Text style={styles.infoValue}>{form.email}</Text>
+                                    <Text style={styles.infoValue}>{form.email || '-'}</Text>
                                 </View>
                             </View>
                             <View style={styles.infoRow}>
@@ -108,7 +191,7 @@ export default function ManageProfileScreen({ navigation }) {
                                 </View>
                                 <View>
                                     <Text style={styles.infoLabel}>MOBILE</Text>
-                                    <Text style={styles.infoValue}>{form.phone}</Text>
+                                    <Text style={styles.infoValue}>{form.phone || '-'}</Text>
                                 </View>
                             </View>
                             <View style={styles.infoRow}>
@@ -117,7 +200,7 @@ export default function ManageProfileScreen({ navigation }) {
                                 </View>
                                 <View>
                                     <Text style={styles.infoLabel}>STORE</Text>
-                                    <Text style={styles.infoValue}>{form.storeName}</Text>
+                                    <Text style={styles.infoValue}>{form.storeName || '-'}</Text>
                                 </View>
                             </View>
                             <View style={styles.infoRow}>
@@ -126,7 +209,7 @@ export default function ManageProfileScreen({ navigation }) {
                                 </View>
                                 <View>
                                     <Text style={styles.infoLabel}>ADDRESS</Text>
-                                    <Text style={styles.infoValue}>{form.address}</Text>
+                                    <Text style={styles.infoValue}>{form.address || '-'}</Text>
                                 </View>
                             </View>
                         </View>
@@ -239,14 +322,20 @@ export default function ManageProfileScreen({ navigation }) {
 
                     {/* Action Buttons */}
                     <View style={styles.actionRow}>
-                        <TouchableOpacity style={styles.resetBtn}>
+                        <TouchableOpacity style={styles.resetBtn} onPress={handleReset} disabled={saving}>
                             <Ionicons name="refresh-outline" size={18} color={colors.muted} />
                             <Text style={styles.resetBtnText}>Reset</Text>
                         </TouchableOpacity>
 
-                        <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-                            <Ionicons name="checkmark-outline" size={18} color={colors.white} />
-                            <Text style={styles.saveBtnText}>Save Changes</Text>
+                        <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={saving}>
+                            {saving ? (
+                                <ActivityIndicator size="small" color={colors.white} />
+                            ) : (
+                                <>
+                                    <Ionicons name="checkmark-outline" size={18} color={colors.white} />
+                                    <Text style={styles.saveBtnText}>Save Changes</Text>
+                                </>
+                            )}
                         </TouchableOpacity>
                     </View>
 

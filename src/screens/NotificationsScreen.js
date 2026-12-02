@@ -1,96 +1,221 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    View,
-    Text,
-    ScrollView,
-    TouchableOpacity,
-    StyleSheet,
+    ActivityIndicator,
+    Alert,
     Animated,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import PaginationBar from '../components/PaginationBar';
+import {
+    deleteNotification,
+    fetchNotifications,
+    formatNotificationRelativeTime,
+    getNotificationTypeMeta,
+    markAllNotificationsRead,
+    markNotificationRead,
+} from '../services/notificationService';
 
-// Dummy Data
-const INITIAL_NOTIFICATIONS = [
-    {
-        id: '1',
-        title: 'New Order Placed',
-        message: 'Dinesh giri placed an order for Merlin.',
-        time: '2 mins ago',
-        read: false,
-        type: 'order',
-    },
-    {
-        id: '2',
-        title: 'Complaint Registered',
-        message: 'New complaint regarding Water leakage at Test.',
-        time: '1 hr ago',
-        read: false,
-        type: 'complaint',
-    },
-    {
-        id: '3',
-        title: 'Service Completed',
-        message: 'Service #2 for Customer 2 has been marked as completed.',
-        time: '3 hrs ago',
-        read: true,
-        type: 'service',
-    },
-    {
-        id: '4',
-        title: 'AMC Expiring Soon',
-        message: 'AMC Contract for Aqua guard01 expires in 30 days.',
-        time: '1 day ago',
-        read: true,
-        type: 'amc',
-    },
+const PER_PAGE = 10;
+
+const FILTERS = [
+    { key: '', label: 'All' },
+    { key: 'unread', label: 'Unread' },
+    { key: 'read', label: 'Read' },
 ];
-
-const TYPE_ICONS = {
-    order: { icon: 'cart-outline', color: '#3B82F6', bg: '#EFF6FF' },
-    complaint: { icon: 'warning-outline', color: '#F59E0B', bg: '#FEF3C7' },
-    service: { icon: 'construct-outline', color: '#10B981', bg: '#ECFDF5' },
-    amc: { icon: 'shield-checkmark-outline', color: '#8B5CF6', bg: '#F5F3FF' },
-};
 
 export default function NotificationsScreen({ navigation }) {
     const insets = useSafeAreaInsets();
-    const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+    const { clearSession } = useAuth();
+
+    const [notifications, setNotifications] = useState([]);
+    const [statusFilter, setStatusFilter] = useState('');
+    const [page, setPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
+    const [totalCount, setTotalCount] = useState(0);
+    const [totalAllCount, setTotalAllCount] = useState(0);
+    const [unreadCount, setUnreadCount] = useState(0);
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadingPage, setLoadingPage] = useState(false);
+    const [markingAll, setMarkingAll] = useState(false);
+    const [deletingId, setDeletingId] = useState(null);
+    const [error, setError] = useState('');
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
-    const itemAnims = useRef(INITIAL_NOTIFICATIONS.map(() => new Animated.Value(0))).current;
+    const scrollRef = useRef(null);
+    const stateRef = useRef({
+        status: '',
+        page: 1,
+        hasItems: false,
+    });
+    stateRef.current = {
+        status: statusFilter,
+        page,
+        hasItems: notifications.length > 0,
+    };
 
     useEffect(() => {
         Animated.parallel([
             Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
             Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         ]).start();
-
-        Animated.stagger(
-            60,
-            itemAnims.map((anim) =>
-                Animated.spring(anim, { toValue: 1, friction: 6, tension: 50, useNativeDriver: true })
-            )
-        ).start();
     }, []);
 
-    const markAsRead = (id) => {
-        setNotifications((prev) =>
-            prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+    const loadNotifications = useCallback(async ({
+        status = stateRef.current.status,
+        targetPage = stateRef.current.page,
+        isRefresh = false,
+        isPageSwitch = false,
+    } = {}) => {
+        if (isRefresh) {
+            setRefreshing(true);
+        } else if (isPageSwitch) {
+            setLoadingPage(true);
+        } else if (!stateRef.current.hasItems) {
+            setLoading(true);
+        }
+        setError('');
+
+        try {
+            const res = await fetchNotifications({
+                status,
+                page: targetPage,
+                per_page: PER_PAGE,
+            });
+            const list = Array.isArray(res?.data) ? res.data : [];
+            const meta = res?.meta || {};
+            const filteredTotal = Number(meta.total ?? list.length);
+
+            setNotifications(list);
+            setTotalCount(filteredTotal);
+            setTotalAllCount(Number(res?.total_count ?? filteredTotal));
+            setUnreadCount(Number(res?.unread_count ?? 0));
+            setPage(Number(meta.current_page ?? meta.page ?? targetPage));
+            setLastPage(Number(meta.total_pages ?? meta.last_page ?? 1));
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            setError(err?.message || 'Unable to load notifications.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+            setLoadingPage(false);
+        }
+    }, [clearSession]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadNotifications();
+        }, [loadNotifications])
+    );
+
+    const handleFilterChange = (nextStatus) => {
+        if (nextStatus === statusFilter) return;
+        setStatusFilter(nextStatus);
+        loadNotifications({ status: nextStatus, targetPage: 1 });
+    };
+
+    const handlePageChange = (targetPage) => {
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+        loadNotifications({
+            status: statusFilter,
+            targetPage,
+            isPageSwitch: true,
+        });
+    };
+
+    const handlePress = async (item) => {
+        const isAlreadyRead = Number(item.is_read) === 1;
+        const nextItem = { ...item, is_read: 1 };
+
+        if (!isAlreadyRead) {
+            setNotifications((prev) =>
+                prev.map((n) => (n.id === item.id ? { ...n, is_read: 1 } : n))
+            );
+            setUnreadCount((prev) => Math.max(0, prev - 1));
+            markNotificationRead(item.id).catch(async (err) => {
+                if (err?.status === 401) {
+                    await clearSession();
+                }
+            });
+        }
+
+        navigation.navigate('NotificationDetails', { notification: nextItem });
+    };
+
+    const handleMarkAllRead = async () => {
+        if (markingAll || unreadCount <= 0) return;
+        setMarkingAll(true);
+        try {
+            await markAllNotificationsRead();
+            setUnreadCount(0);
+            if (statusFilter === 'unread') {
+                loadNotifications({ status: statusFilter, targetPage: 1 });
+            } else {
+                setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to mark notifications as read.');
+        } finally {
+            setMarkingAll(false);
+        }
+    };
+
+    const confirmDelete = (item) => {
+        Alert.alert(
+            'Delete Notification',
+            'Remove this notification from your inbox?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: () => handleDelete(item),
+                },
+            ]
         );
     };
 
-    const handlePress = (notif) => {
-        markAsRead(notif.id);
-        navigation.navigate('NotificationDetails', { notification: notif });
+    const handleDelete = async (item) => {
+        setDeletingId(item.id);
+        try {
+            await deleteNotification(item.id);
+            const nextPage = notifications.length <= 1 && page > 1 ? page - 1 : page;
+            await loadNotifications({
+                status: statusFilter,
+                targetPage: nextPage,
+                isRefresh: true,
+            });
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to delete notification.');
+        } finally {
+            setDeletingId(null);
+        }
     };
-
-    const unreadCount = notifications.filter((n) => !n.read).length;
 
     return (
         <View style={styles.container}>
@@ -102,78 +227,216 @@ export default function NotificationsScreen({ navigation }) {
                     colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}
-                    style={[styles.header, { paddingTop: insets.top + 10 }]}
+                    style={[styles.header, { paddingTop: insets.top + 14 }]}
                 >
-                    <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-                        <Ionicons name="arrow-back" size={20} color={colors.white} />
-                        <Text style={styles.backBtnText}>Back</Text>
-                    </TouchableOpacity>
+                    <View style={styles.headerTopRow}>
+                        <TouchableOpacity style={styles.backIconBtn} onPress={() => navigation.goBack()}>
+                            <Ionicons name="arrow-back" size={20} color={colors.white} />
+                        </TouchableOpacity>
+
+                        {unreadCount > 0 ? (
+                            <TouchableOpacity
+                                activeOpacity={0.8}
+                                style={styles.markAllBtn}
+                                onPress={handleMarkAllRead}
+                                disabled={markingAll}
+                            >
+                                {markingAll ? (
+                                    <ActivityIndicator size="small" color={colors.white} />
+                                ) : (
+                                    <>
+                                        <Ionicons name="checkmark-done-outline" size={16} color={colors.white} />
+                                        <Text style={styles.markAllText}>Mark all read</Text>
+                                    </>
+                                )}
+                            </TouchableOpacity>
+                        ) : (
+                            <View style={styles.bellIconWrap}>
+                                <Ionicons name="notifications-outline" size={21} color={colors.white} />
+                            </View>
+                        )}
+                    </View>
 
                     <View style={styles.titleRow}>
-                        <View>
+                        <View style={{ flex: 1 }}>
                             <Text style={styles.headerTitle}>Notifications</Text>
                             <Text style={styles.headerSub}>
-                                You have {unreadCount} unread messages
+                                {unreadCount > 0
+                                    ? `${unreadCount} unread • ${totalAllCount} total`
+                                    : totalAllCount > 0
+                                        ? `All caught up • ${totalAllCount} total`
+                                        : 'Stay updated on services, EMIs & complaints'}
                             </Text>
-                        </View>
-                        <View style={styles.bellIconWrap}>
-                            <Ionicons name="notifications" size={24} color={colors.white} />
-                            {unreadCount > 0 && <View style={styles.unreadDot} />}
                         </View>
                     </View>
                 </LinearGradient>
             </Animated.View>
 
+            {/* --- FILTER PILLS --- */}
+            <Animated.View style={[styles.filterSection, { opacity: fadeAnim }]}>
+                <View style={styles.filterRow}>
+                    {FILTERS.map((f) => {
+                        const active = statusFilter === f.key;
+                        return (
+                            <TouchableOpacity
+                                key={f.label}
+                                activeOpacity={0.8}
+                                style={[styles.filterPill, active && styles.filterPillActive]}
+                                onPress={() => handleFilterChange(f.key)}
+                            >
+                                <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                                    {f.label}
+                                </Text>
+                                {f.key === 'unread' && unreadCount > 0 ? (
+                                    <View style={[styles.countPill, active && styles.countPillActive]}>
+                                        <Text style={[styles.countPillText, active && styles.countPillTextActive]}>
+                                            {unreadCount > 99 ? '99+' : unreadCount}
+                                        </Text>
+                                    </View>
+                                ) : null}
+                            </TouchableOpacity>
+                        );
+                    })}
+                </View>
+            </Animated.View>
+
             {/* --- LIST --- */}
             <ScrollView
-                contentContainerStyle={{ paddingBottom: 40, paddingTop: 16 }}
+                ref={scrollRef}
+                contentContainerStyle={{ paddingBottom: 36, paddingTop: 4 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadNotifications({
+                            status: statusFilter,
+                            targetPage: page,
+                            isRefresh: true,
+                        })}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {notifications.map((item, index) => {
-                    const config = TYPE_ICONS[item.type] || TYPE_ICONS.order;
-
-                    return (
-                        <Animated.View
-                            key={item.id}
-                            style={[
-                                styles.cardWrap,
-                                {
-                                    opacity: itemAnims[index],
-                                    transform: [
-                                        {
-                                            translateY: itemAnims[index].interpolate({
-                                                inputRange: [0, 1],
-                                                outputRange: [20, 0],
-                                            }),
-                                        },
-                                    ],
-                                },
-                            ]}
+                {loading && notifications.length === 0 ? (
+                    <View style={styles.centerState}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                        <Text style={styles.stateSub}>Loading notifications...</Text>
+                    </View>
+                ) : error && notifications.length === 0 ? (
+                    <View style={styles.centerState}>
+                        <View style={styles.emptyIconWrap}>
+                            <Ionicons name="cloud-offline-outline" size={28} color={colors.error} />
+                        </View>
+                        <Text style={[styles.stateTitle, { color: colors.error }]}>Failed to load</Text>
+                        <Text style={styles.stateSub}>{error}</Text>
+                        <TouchableOpacity
+                            style={styles.retryBtn}
+                            onPress={() => loadNotifications({ status: statusFilter, targetPage: 1 })}
                         >
-                            <TouchableOpacity
-                                activeOpacity={0.7}
-                                style={[styles.card, !item.read && styles.cardUnread]}
-                                onPress={() => handlePress(item)}
-                            >
-                                <View style={[styles.iconWrap, { backgroundColor: config.bg }]}>
-                                    <Ionicons name={config.icon} size={22} color={config.color} />
-                                </View>
-                                <View style={styles.textWrap}>
-                                    <View style={styles.titleHeader}>
-                                        <Text style={[styles.itemTitle, !item.read && styles.itemTitleUnread]}>
-                                            {item.title}
-                                        </Text>
-                                        <Text style={styles.itemTime}>{item.time}</Text>
+                            <Text style={styles.retryText}>Retry</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : notifications.length === 0 ? (
+                    <View style={styles.centerState}>
+                        <View style={styles.emptyIconWrap}>
+                            <Ionicons name="notifications-off-outline" size={28} color={colors.primary} />
+                        </View>
+                        <Text style={styles.stateTitle}>
+                            {statusFilter === 'unread'
+                                ? 'No unread notifications'
+                                : statusFilter === 'read'
+                                    ? 'No read notifications'
+                                    : 'No notifications yet'}
+                        </Text>
+                        <Text style={styles.stateSub}>
+                            {statusFilter === 'unread'
+                                ? 'You have read all your messages.'
+                                : 'New service, EMI, and complaint alerts will appear here.'}
+                        </Text>
+                    </View>
+                ) : (
+                    notifications.map((item) => {
+                        const meta = getNotificationTypeMeta(item.type);
+                        const isRead = Number(item.is_read) === 1;
+                        const isDeleting = deletingId === item.id;
+
+                        return (
+                            <Animated.View key={item.id} style={[styles.cardWrap, { opacity: fadeAnim }]}>
+                                <TouchableOpacity
+                                    activeOpacity={0.75}
+                                    style={[styles.card, !isRead && styles.cardUnread]}
+                                    onPress={() => handlePress(item)}
+                                    disabled={isDeleting}
+                                >
+                                    <View style={[styles.iconWrap, { backgroundColor: meta.bg }]}>
+                                        <Ionicons name={meta.icon} size={21} color={meta.color} />
                                     </View>
-                                    <Text style={styles.itemMessage} numberOfLines={2}>
-                                        {item.message}
-                                    </Text>
-                                </View>
-                                {!item.read && <View style={styles.unreadIndicator} />}
-                            </TouchableOpacity>
-                        </Animated.View>
-                    );
-                })}
+
+                                    <View style={styles.textWrap}>
+                                        <View style={styles.metaTopRow}>
+                                            <View style={[styles.typeBadge, { backgroundColor: meta.bg }]}>
+                                                <Text style={[styles.typeBadgeText, { color: meta.color }]}>
+                                                    {meta.label}
+                                                </Text>
+                                            </View>
+                                            <View style={styles.timeRow}>
+                                                {!isRead ? <View style={styles.unreadDot} /> : null}
+                                                <Text style={styles.itemTime}>
+                                                    {formatNotificationRelativeTime(item.created_at)}
+                                                </Text>
+                                            </View>
+                                        </View>
+
+                                        <Text
+                                            style={[styles.itemTitle, !isRead && styles.itemTitleUnread]}
+                                            numberOfLines={1}
+                                        >
+                                            {item.title || 'Notification'}
+                                        </Text>
+
+                                        <Text style={styles.itemMessage} numberOfLines={2}>
+                                            {item.message || ''}
+                                        </Text>
+
+                                        <View style={styles.cardBottomRow}>
+                                            {meta.actionLabel && Number(item.reference_id) > 0 ? (
+                                                <Text style={styles.tapHint}>{meta.actionLabel} →</Text>
+                                            ) : (
+                                                <Text style={styles.tapHintMuted}>Tap to view</Text>
+                                            )}
+
+                                            <TouchableOpacity
+                                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                                onPress={() => confirmDelete(item)}
+                                                disabled={isDeleting}
+                                                style={styles.deleteIconBtn}
+                                            >
+                                                {isDeleting ? (
+                                                    <ActivityIndicator size="small" color={colors.error} />
+                                                ) : (
+                                                    <Ionicons name="trash-outline" size={16} color={colors.muted} />
+                                                )}
+                                            </TouchableOpacity>
+                                        </View>
+                                    </View>
+                                </TouchableOpacity>
+                            </Animated.View>
+                        );
+                    })
+                )}
+
+                {notifications.length > 0 ? (
+                    <PaginationBar
+                        page={page}
+                        lastPage={lastPage}
+                        totalCount={totalCount}
+                        currentCount={notifications.length}
+                        perPage={PER_PAGE}
+                        loading={loadingPage}
+                        onPageChange={handlePageChange}
+                        itemLabel="notifications"
+                    />
+                ) : null}
             </ScrollView>
         </View>
     );
@@ -185,52 +448,246 @@ const styles = StyleSheet.create({
     // Header
     header: {
         paddingHorizontal: 20,
-        paddingBottom: 20,
-        borderBottomLeftRadius: 32,
-        borderBottomRightRadius: 32,
+        paddingBottom: 22,
+        borderBottomLeftRadius: 30,
+        borderBottomRightRadius: 30,
     },
-    backBtn: {
-        flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
-        marginBottom: 16, paddingVertical: 6, paddingHorizontal: 12,
-        backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 20,
+    headerTopRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 14,
     },
-    backBtnText: { color: colors.white, fontSize: 13, fontFamily: fonts.semiBold, marginLeft: 6 },
-
-    titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    backIconBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    markAllBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingVertical: 7,
+        paddingHorizontal: 13,
+        borderRadius: 20,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+    },
+    markAllText: {
+        color: colors.white,
+        fontSize: 12,
+        fontFamily: fonts.semiBold,
+    },
+    bellIconWrap: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(255,255,255,0.16)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    titleRow: { flexDirection: 'row', alignItems: 'center' },
     headerTitle: { color: colors.white, fontSize: 24, fontFamily: fonts.extraBold },
-    headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 4, fontSize: 13, fontFamily: fonts.medium },
-    bellIconWrap: { position: 'relative' },
-    unreadDot: {
-        position: 'absolute', top: 0, right: 2, width: 8, height: 8,
-        borderRadius: 4, backgroundColor: '#EF4444', borderWidth: 1, borderColor: colors.primary,
+    headerSub: {
+        color: 'rgba(255,255,255,0.85)',
+        marginTop: 4,
+        fontSize: 13,
+        fontFamily: fonts.medium,
     },
 
-    // List Cards
+    // Filter Row
+    filterSection: {
+        paddingHorizontal: 20,
+        paddingTop: 14,
+        paddingBottom: 10,
+    },
+    filterRow: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    filterPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 15,
+        paddingVertical: 8,
+        borderRadius: 20,
+        backgroundColor: colors.white,
+        borderWidth: 1,
+        borderColor: colors.border,
+    },
+    filterPillActive: {
+        backgroundColor: colors.primary,
+        borderColor: colors.primary,
+    },
+    filterText: {
+        fontSize: 13,
+        fontFamily: fonts.semiBold,
+        color: colors.muted,
+    },
+    filterTextActive: {
+        color: colors.white,
+    },
+    countPill: {
+        paddingHorizontal: 6,
+        paddingVertical: 1,
+        borderRadius: 10,
+        backgroundColor: '#EFF6FF',
+    },
+    countPillActive: {
+        backgroundColor: 'rgba(255,255,255,0.24)',
+    },
+    countPillText: {
+        fontSize: 11,
+        fontFamily: fonts.bold,
+        color: colors.primary,
+    },
+    countPillTextActive: {
+        color: colors.white,
+    },
+
+    // Cards
     cardWrap: { marginHorizontal: 20, marginBottom: 12 },
     card: {
-        flexDirection: 'row', alignItems: 'flex-start',
-        backgroundColor: colors.white, padding: 16, borderRadius: 16,
-        shadowColor: colors.primaryDark, shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.04, shadowRadius: 8, elevation: 2,
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        backgroundColor: colors.white,
+        padding: 15,
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: '#EBF2FA',
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        elevation: 2,
     },
     cardUnread: {
-        backgroundColor: '#F8FAFC', // Slightly tinted for unread
-        borderWidth: 1,
-        borderColor: '#E2E8F0',
+        backgroundColor: '#F6FAFF',
+        borderColor: '#BFDBFE',
     },
     iconWrap: {
-        width: 44, height: 44, borderRadius: 12,
-        alignItems: 'center', justifyContent: 'center', marginRight: 14,
+        width: 44,
+        height: 44,
+        borderRadius: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 13,
     },
     textWrap: { flex: 1 },
-    titleHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-    itemTitle: { fontSize: 14, fontFamily: fonts.medium, color: colors.text },
-    itemTitleUnread: { fontFamily: fonts.bold },
-    itemTime: { fontSize: 11, fontFamily: fonts.medium, color: colors.muted },
-    itemMessage: { fontSize: 13, fontFamily: fonts.regular, color: colors.muted, lineHeight: 18 },
+    metaTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 6,
+    },
+    typeBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 8,
+    },
+    typeBadgeText: {
+        fontSize: 11,
+        fontFamily: fonts.bold,
+    },
+    timeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    unreadDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: colors.primary,
+    },
+    itemTime: {
+        fontSize: 11,
+        fontFamily: fonts.medium,
+        color: colors.muted,
+    },
+    itemTitle: {
+        fontSize: 15,
+        fontFamily: fonts.semiBold,
+        color: colors.text,
+        marginBottom: 3,
+    },
+    itemTitleUnread: {
+        fontFamily: fonts.bold,
+    },
+    itemMessage: {
+        fontSize: 13,
+        fontFamily: fonts.regular,
+        color: colors.muted,
+        lineHeight: 19,
+    },
+    cardBottomRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: 10,
+        paddingTop: 8,
+        borderTopWidth: 1,
+        borderTopColor: '#F1F5F9',
+    },
+    tapHint: {
+        fontSize: 12,
+        fontFamily: fonts.semiBold,
+        color: colors.primary,
+    },
+    tapHintMuted: {
+        fontSize: 12,
+        fontFamily: fonts.medium,
+        color: '#94A3B8',
+    },
+    deleteIconBtn: {
+        padding: 4,
+    },
 
-    unreadIndicator: {
-        position: 'absolute', top: 16, right: 16,
-        width: 8, height: 8, borderRadius: 4, backgroundColor: '#3B82F6',
+    // Empty & Error states
+    centerState: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 56,
+        paddingHorizontal: 32,
+    },
+    emptyIconWrap: {
+        width: 60,
+        height: 60,
+        borderRadius: 30,
+        backgroundColor: '#E0EEFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 14,
+    },
+    stateTitle: {
+        fontSize: 17,
+        fontFamily: fonts.bold,
+        color: colors.text,
+        marginBottom: 6,
+        textAlign: 'center',
+    },
+    stateSub: {
+        fontSize: 13,
+        fontFamily: fonts.medium,
+        color: colors.muted,
+        textAlign: 'center',
+        lineHeight: 20,
+    },
+    retryBtn: {
+        marginTop: 14,
+        paddingHorizontal: 22,
+        paddingVertical: 10,
+        borderRadius: 20,
+        backgroundColor: colors.primary,
+    },
+    retryText: {
+        color: colors.white,
+        fontSize: 13,
+        fontFamily: fonts.semiBold,
     },
 });

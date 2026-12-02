@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -6,30 +6,64 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
+    ActivityIndicator,
+    RefreshControl,
+    Alert,
+    Linking,
+    Modal,
+    TextInput,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import {
+    deleteCustomer,
+    fetchCustomerDetails,
+    updateCustomer,
+} from '../services/customerService';
 
-// Dummy Data for Orders
-const CUSTOMER_ORDERS = [
-    { id: 'ORD-00011', product: 'Merlin', date: '27 Oct 2026', price: '₹0.00', payment: 'Cash', services: '4 services' },
-    { id: 'ORD-00010', product: 'We care', date: '22 Oct 2026', price: '₹0.00', payment: 'Cash', services: '4 services' },
-];
+const formatOrderDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const formatRupees = (amount) => {
+    const num = Number(amount || 0);
+    return `₹${num.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+};
 
 export default function CustomerDetailsScreen({ route, navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
 
-    // Fallback data if route.params is empty
-    const customer = route?.params?.customer || {
-        name: 'Dinesh giri',
-        phone: '9730909972',
-        address: 'Xyx',
-        customerId: 'CUS-00007'
-    };
+    const routeCustomer = route?.params?.customer || null;
+    const customerId = Number(route?.params?.customerId || routeCustomer?.id || 0);
+
+    const [customer, setCustomer] = useState(routeCustomer || {});
+    const [orders, setOrders] = useState([]);
+    const [ordersTotal, setOrdersTotal] = useState(Number(routeCustomer?.total_orders ?? 0));
+    const [totalSpent, setTotalSpent] = useState(0);
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+
+    // Edit modal state
+    const [editVisible, setEditVisible] = useState(false);
+    const [editForm, setEditForm] = useState({ name: '', mobile: '', address: '' });
+    const [saving, setSaving] = useState(false);
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
@@ -41,10 +75,135 @@ export default function CustomerDetailsScreen({ route, navigation }) {
         ]).start();
     }, []);
 
+    const loadDetails = useCallback(async (isRefresh = false) => {
+        if (!customerId) {
+            setLoading(false);
+            return;
+        }
+        if (isRefresh) setRefreshing(true);
+        else if (orders.length === 0) setLoading(true);
+
+        try {
+            const res = await fetchCustomerDetails(customerId, { page: 1, per_page: 50 });
+            if (res?.data) {
+                setCustomer(res.data);
+            }
+            const list = Array.isArray(res?.orders) ? res.orders : [];
+            setOrders(list);
+            setOrdersTotal(Number(res?.orders_meta?.total ?? list.length ?? res?.data?.total_orders ?? 0));
+            setTotalSpent(Number(res?.total_spent ?? 0));
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to load customer details.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [clearSession, customerId, orders.length]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadDetails(false);
+        }, [loadDetails])
+    );
+
     const getInitials = (name) => {
-        const parts = name.trim().split(' ');
+        const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
         if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
-        return name.substring(0, 2).toUpperCase();
+        return (parts[0] || 'C').substring(0, 2).toUpperCase();
+    };
+
+    const displayName = customer?.name || 'Customer';
+    const displayMobile = customer?.mobile || customer?.phone || '-';
+    const displayAddress = customer?.address || customer?.customer_area || '-';
+    const displayCode = customer?.id
+        ? `CUS-${String(customer.id).padStart(5, '0')}`
+        : (customer?.customerId || '');
+
+    const cashCount = orders.filter((o) => Number(o.payment_type) !== 1).length;
+    const emiCount = orders.filter((o) => Number(o.payment_type) === 1).length;
+    const paymentSummary = emiCount > 0 && cashCount > 0
+        ? `${cashCount} Cash • ${emiCount} EMI`
+        : emiCount > 0
+            ? `${emiCount} EMI`
+            : `${cashCount} Cash`;
+
+    const openEditModal = () => {
+        setEditForm({
+            name: customer?.name || '',
+            mobile: customer?.mobile || customer?.phone || '',
+            address: customer?.address || '',
+        });
+        setEditVisible(true);
+    };
+
+    const handleSaveEdit = async () => {
+        if (!editForm.name.trim() || editForm.mobile.replace(/\D/g, '').length < 10) {
+            Alert.alert('Validation', 'Please enter a valid customer name and 10-digit mobile number.');
+            return;
+        }
+        setSaving(true);
+        try {
+            const res = await updateCustomer(customerId, {
+                name: editForm.name.trim(),
+                mobile: editForm.mobile.replace(/\D/g, '').slice(-10),
+                address: editForm.address.trim(),
+            });
+            if (res?.data) setCustomer(res.data);
+            setEditVisible(false);
+            Alert.alert('Updated', res?.message || 'Customer updated successfully.');
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Update Failed', err?.message || 'Unable to update customer.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleCall = () => {
+        const digits = String(displayMobile).replace(/\D/g, '');
+        if (!digits) return;
+        Linking.openURL(`tel:${digits}`);
+    };
+
+    const handleWhatsApp = () => {
+        const digits = String(displayMobile).replace(/\D/g, '');
+        if (!digits) return;
+        const waNumber = digits.length === 10 ? `91${digits}` : digits;
+        Linking.openURL(`https://wa.me/${waNumber}`);
+    };
+
+    const handleDelete = () => {
+        if (!customerId) return;
+        Alert.alert(
+            'Delete Customer',
+            `Are you sure you want to delete ${displayName}?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            await deleteCustomer(customerId);
+                            navigation.goBack();
+                        } catch (err) {
+                            if (err?.status === 401) {
+                                await clearSession();
+                                return;
+                            }
+                            Alert.alert('Delete Failed', err?.message || 'Unable to delete customer.');
+                        }
+                    },
+                },
+            ]
+        );
     };
 
     return (
@@ -66,29 +225,31 @@ export default function CustomerDetailsScreen({ route, navigation }) {
 
                     <View style={styles.titleRow}>
                         <View style={styles.avatarWrap}>
-                            <Text style={styles.avatarText}>{getInitials(customer.name)}</Text>
+                            <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
                         </View>
-                        <View>
-                            <Text style={styles.headerTitle}>{customer.name}</Text>
-                            <Text style={styles.headerSub}>{customer.customerId} • Customer Directory</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.headerTitle}>{displayName}</Text>
+                            <Text style={styles.headerSub}>
+                                {displayCode ? `${displayCode} • Customer Directory` : 'Customer Directory'}
+                            </Text>
                         </View>
                     </View>
 
                     {/* Action Buttons */}
                     <View style={styles.actionRow}>
-                        <TouchableOpacity style={styles.actionBtn}>
+                        <TouchableOpacity style={styles.actionBtn} onPress={openEditModal}>
                             <Ionicons name="pencil-outline" size={14} color={colors.text} />
                             <Text style={styles.actionBtnText}>Edit</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtn}>
+                        <TouchableOpacity style={styles.actionBtn} onPress={handleWhatsApp}>
                             <Ionicons name="logo-whatsapp" size={14} color="#10B981" />
                             <Text style={[styles.actionBtnText, { color: '#10B981' }]}>WhatsApp</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtn}>
+                        <TouchableOpacity style={styles.actionBtn} onPress={handleCall}>
                             <Ionicons name="call-outline" size={14} color="#3B82F6" />
                             <Text style={[styles.actionBtnText, { color: '#3B82F6' }]}>Call</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtn}>
+                        <TouchableOpacity style={styles.actionBtn} onPress={handleDelete}>
                             <Ionicons name="trash-outline" size={14} color="#EF4444" />
                             <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Delete</Text>
                         </TouchableOpacity>
@@ -99,6 +260,13 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             <ScrollView
                 contentContainerStyle={{ paddingBottom: 40 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadDetails(true)}
+                        tintColor={colors.primary}
+                    />
+                }
             >
                 {/* --- TOP DETAILS CARDS (Side-by-Side) --- */}
                 <Animated.View style={[styles.gridRow, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
@@ -111,15 +279,15 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                         </View>
                         <View style={styles.listRow}>
                             <Text style={styles.listLabel}>Full Name</Text>
-                            <Text style={styles.listValue}>{customer.name}</Text>
+                            <Text style={styles.listValue}>{displayName}</Text>
                         </View>
                         <View style={styles.listRow}>
                             <Text style={styles.listLabel}>Mobile Number</Text>
-                            <Text style={[styles.listValue, { color: '#3B82F6' }]}>{customer.phone}</Text>
+                            <Text style={[styles.listValue, { color: '#3B82F6' }]}>{displayMobile}</Text>
                         </View>
                         <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
                             <Text style={styles.listLabel}>Address</Text>
-                            <Text style={styles.listValue}>{customer.address}</Text>
+                            <Text style={styles.listValue}>{displayAddress}</Text>
                         </View>
                     </View>
 
@@ -131,17 +299,17 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                         </View>
                         <View style={styles.listRow}>
                             <Text style={styles.listLabel}>Total Orders</Text>
-                            <Text style={styles.listValue}>2</Text>
+                            <Text style={styles.listValue}>{ordersTotal}</Text>
                         </View>
                         <View style={styles.listRow}>
                             <Text style={styles.listLabel}>Total Spend</Text>
-                            <Text style={styles.listValue}>₹0.00</Text>
+                            <Text style={styles.listValue}>{formatRupees(totalSpent)}</Text>
                         </View>
                         <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
                             <Text style={styles.listLabel}>Cash vs EMI</Text>
-                            <View style={styles.badgeGreen}>
+                            <View style={[styles.badgeGreen, { alignSelf: 'flex-start', marginTop: 2 }]}>
                                 <View style={styles.badgeDotGreen} />
-                                <Text style={styles.badgeTextGreen}>2 Cash</Text>
+                                <Text style={styles.badgeTextGreen}>{paymentSummary}</Text>
                             </View>
                         </View>
                     </View>
@@ -150,53 +318,144 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                 {/* --- ORDERS LIST --- */}
                 <Animated.View style={[styles.cardFull, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
                     <View style={styles.cardHeaderRow}>
-                        <Text style={styles.cardTitle}>Orders by this Customer</Text>
+                        <Text style={styles.cardTitleFull}>Orders by this Customer</Text>
                         <View style={styles.badgeBlue}>
-                            <Text style={styles.badgeTextBlue}>2 records</Text>
+                            <Text style={styles.badgeTextBlue}>
+                                {ordersTotal} {ordersTotal === 1 ? 'record' : 'records'}
+                            </Text>
                         </View>
                     </View>
 
-                    {CUSTOMER_ORDERS.map((item, index) => (
-                        <View key={index} style={styles.orderRow}>
-                            {/* Order ID & Product */}
-                            <View style={styles.orderTopRow}>
-                                <View>
-                                    <Text style={styles.orderId}>{item.id}</Text>
-                                    <View style={styles.productRow}>
-                                        <Ionicons name="cube-outline" size={14} color={colors.muted} />
-                                        <Text style={styles.productText}>{item.product}</Text>
-                                    </View>
-                                </View>
-                                <View style={styles.qrPlaceholder}>
-                                    <Ionicons name="qr-code-outline" size={24} color={colors.text} />
-                                </View>
-                            </View>
-
-                            {/* Date & Price */}
-                            <View style={styles.orderMidRow}>
-                                <View style={styles.dateRow}>
-                                    <Ionicons name="calendar-outline" size={14} color={colors.muted} />
-                                    <Text style={styles.dateText}>{item.date}</Text>
-                                </View>
-                                <Text style={styles.priceText}>{item.price}</Text>
-                            </View>
-
-                            {/* Badges */}
-                            <View style={styles.badgesRow}>
-                                <View style={styles.badgeGreen}>
-                                    <View style={styles.badgeDotGreen} />
-                                    <Text style={styles.badgeTextGreen}>{item.payment}</Text>
-                                </View>
-                                <View style={styles.badgeGray}>
-                                    <Ionicons name="construct-outline" size={12} color={colors.primaryDark} />
-                                    <Text style={styles.badgeTextGray}>{item.services}</Text>
-                                </View>
-                            </View>
+                    {loading && orders.length === 0 ? (
+                        <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+                            <ActivityIndicator size="small" color={colors.primary} />
                         </View>
-                    ))}
+                    ) : orders.length === 0 ? (
+                        <Text style={[styles.dateText, { textAlign: 'center', paddingVertical: 16 }]}>
+                            No orders found for this customer.
+                        </Text>
+                    ) : (
+                        orders.map((item, index) => {
+                            const orderCode = item.order_code || `ORD-${String(item.id).padStart(5, '0')}`;
+                            const isEmi = Number(item.payment_type) === 1;
+                            const paymentLabel = isEmi ? 'EMI' : 'Cash';
+                            const servicesCount = item.total_services;
+
+                            return (
+                                <TouchableOpacity
+                                    key={item.id ?? index}
+                                    activeOpacity={0.7}
+                                    style={styles.orderRow}
+                                    onPress={() => navigation.navigate('OrderDetails', { order: item, orderId: item.id, customer })}
+                                >
+                                    {/* Order ID & Product */}
+                                    <View style={styles.orderTopRow}>
+                                        <View style={{ flex: 1, marginRight: 8 }}>
+                                            <Text style={styles.orderId}>{orderCode}</Text>
+                                            <View style={styles.productRow}>
+                                                <Ionicons name="cube-outline" size={14} color={colors.muted} />
+                                                <Text style={styles.productText}>
+                                                    {item.product_name || 'Product'}
+                                                    {item.product_modal ? ` (${item.product_modal})` : ''}
+                                                </Text>
+                                            </View>
+                                        </View>
+                                        <View style={styles.qrPlaceholder}>
+                                            <Ionicons name="qr-code-outline" size={24} color={colors.text} />
+                                        </View>
+                                    </View>
+
+                                    {/* Date & Price */}
+                                    <View style={styles.orderMidRow}>
+                                        <View style={styles.dateRow}>
+                                            <Ionicons name="calendar-outline" size={14} color={colors.muted} />
+                                            <Text style={styles.dateText}>{formatOrderDate(item.date_of_purchase || item.created_at)}</Text>
+                                        </View>
+                                        <Text style={styles.priceText}>{formatRupees(item.price)}</Text>
+                                    </View>
+
+                                    {/* Badges */}
+                                    <View style={styles.badgesRow}>
+                                        <View style={styles.badgeGreen}>
+                                            <View style={styles.badgeDotGreen} />
+                                            <Text style={styles.badgeTextGreen}>{paymentLabel}</Text>
+                                        </View>
+                                        {servicesCount !== undefined && servicesCount !== null ? (
+                                            <View style={styles.badgeGray}>
+                                                <Ionicons name="construct-outline" size={12} color={colors.primaryDark} />
+                                                <Text style={styles.badgeTextGray}>
+                                                    {servicesCount} {Number(servicesCount) === 1 ? 'service' : 'services'}
+                                                </Text>
+                                            </View>
+                                        ) : null}
+                                    </View>
+                                </TouchableOpacity>
+                            );
+                        })
+                    )}
                 </Animated.View>
 
             </ScrollView>
+
+            {/* --- EDIT CUSTOMER MODAL --- */}
+            <Modal visible={editVisible} transparent animationType="fade" onRequestClose={() => setEditVisible(false)}>
+                <View style={styles.modalBackdrop}>
+                    <View style={styles.modalCard}>
+                        <Text style={styles.modalTitle}>Edit Customer</Text>
+
+                        <Text style={styles.modalLabel}>Full Name</Text>
+                        <TextInput
+                            style={styles.modalInput}
+                            value={editForm.name}
+                            onChangeText={(t) => setEditForm((p) => ({ ...p, name: t }))}
+                            placeholder="Customer name"
+                            placeholderTextColor="#9FB0C5"
+                        />
+
+                        <Text style={styles.modalLabel}>Mobile Number</Text>
+                        <TextInput
+                            style={styles.modalInput}
+                            value={editForm.mobile}
+                            onChangeText={(t) => setEditForm((p) => ({ ...p, mobile: t.replace(/\D/g, '') }))}
+                            keyboardType="number-pad"
+                            maxLength={10}
+                            placeholder="10-digit mobile number"
+                            placeholderTextColor="#9FB0C5"
+                        />
+
+                        <Text style={styles.modalLabel}>Address</Text>
+                        <TextInput
+                            style={[styles.modalInput, { height: 76, textAlignVertical: 'top', paddingTop: 10 }]}
+                            value={editForm.address}
+                            onChangeText={(t) => setEditForm((p) => ({ ...p, address: t }))}
+                            multiline
+                            placeholder="Address"
+                            placeholderTextColor="#9FB0C5"
+                        />
+
+                        <View style={styles.modalActions}>
+                            <TouchableOpacity
+                                style={styles.modalCancelBtn}
+                                disabled={saving}
+                                onPress={() => setEditVisible(false)}
+                            >
+                                <Text style={styles.modalCancelText}>Cancel</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.modalSaveBtn}
+                                disabled={saving}
+                                onPress={handleSaveEdit}
+                            >
+                                {saving ? (
+                                    <ActivityIndicator size="small" color={colors.white} />
+                                ) : (
+                                    <Text style={styles.modalSaveText}>Save</Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </View>
     );
 }
@@ -264,14 +523,15 @@ const styles = StyleSheet.create({
     },
 
     // Card Typography
-    cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+    cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
     cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
     iconWrap: { width: 28, height: 28, borderRadius: 8, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
-    cardTitle: { fontSize: 14, fontFamily: fonts.bold, color: colors.text },
+    cardTitle: { flex: 1, fontSize: 13, fontFamily: fonts.bold, color: colors.text },
+    cardTitleFull: { fontSize: 14, fontFamily: fonts.bold, color: colors.text },
 
-    listRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.03)' },
-    listLabel: { fontSize: 11, fontFamily: fonts.medium, color: colors.muted },
-    listValue: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.text, textAlign: 'right', maxWidth: '60%' },
+    listRow: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.04)' },
+    listLabel: { fontSize: 11, fontFamily: fonts.medium, color: colors.muted, marginBottom: 3 },
+    listValue: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.text },
 
     // Order Row Styles
     orderRow: {
@@ -301,4 +561,73 @@ const styles = StyleSheet.create({
 
     badgeGray: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.background, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
     badgeTextGray: { fontSize: 10, fontFamily: fonts.bold, color: colors.text, marginLeft: 4 },
+
+    // Edit Modal
+    modalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(15, 23, 42, 0.45)',
+        justifyContent: 'center',
+        paddingHorizontal: 20,
+    },
+    modalCard: {
+        backgroundColor: colors.white,
+        borderRadius: 20,
+        padding: 20,
+    },
+    modalTitle: {
+        fontSize: 18,
+        fontFamily: fonts.bold,
+        color: colors.text,
+        marginBottom: 14,
+    },
+    modalLabel: {
+        fontSize: 12,
+        fontFamily: fonts.semiBold,
+        color: colors.muted,
+        marginBottom: 6,
+        marginTop: 10,
+    },
+    modalInput: {
+        height: 46,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.inputBg,
+        paddingHorizontal: 12,
+        fontSize: 14,
+        fontFamily: fonts.medium,
+        color: colors.text,
+    },
+    modalActions: {
+        flexDirection: 'row',
+        gap: 10,
+        marginTop: 20,
+    },
+    modalCancelBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    modalCancelText: {
+        fontSize: 14,
+        fontFamily: fonts.bold,
+        color: colors.muted,
+    },
+    modalSaveBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        backgroundColor: colors.primary,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    modalSaveText: {
+        fontSize: 14,
+        fontFamily: fonts.bold,
+        color: colors.white,
+    },
 });

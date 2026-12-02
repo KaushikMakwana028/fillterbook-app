@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -8,13 +8,20 @@ import {
     Animated,
     Dimensions,
     PanResponder,
+    ActivityIndicator,
+    RefreshControl,
+    Alert,
+    Linking,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { fetchServiceDetails, updateServiceStatus } from '../services/serviceService';
 
 const { width } = Dimensions.get('window');
 
@@ -25,16 +32,47 @@ const SWIPE_PADDING = 4;
 const MAX_SWIPE = SWIPE_TRACK_WIDTH - THUMB_SIZE - (SWIPE_PADDING * 2);
 const SWIPE_THRESHOLD = MAX_SWIPE * 0.7;
 
-const SwipeToComplete = ({ onComplete }) => {
-    const pan = useRef(new Animated.Value(0)).current;
-    const [completed, setCompleted] = useState(false);
+const formatServiceDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const SwipeToComplete = ({ completed, updating, onComplete }) => {
+    const pan = useRef(new Animated.Value(completed ? MAX_SWIPE : 0)).current;
+    const completedRef = useRef(completed);
+    const updatingRef = useRef(updating);
+    const onCompleteRef = useRef(onComplete);
+
+    useEffect(() => {
+        completedRef.current = completed;
+        Animated.spring(pan, {
+            toValue: completed ? MAX_SWIPE : 0,
+            useNativeDriver: false,
+            friction: 7,
+            tension: 50,
+        }).start();
+    }, [completed, pan]);
+
+    useEffect(() => {
+        updatingRef.current = updating;
+    }, [updating]);
+
+    useEffect(() => {
+        onCompleteRef.current = onComplete;
+    }, [onComplete]);
 
     const panResponder = useRef(
         PanResponder.create({
-            onStartShouldSetPanResponder: () => !completed,
-            onMoveShouldSetPanResponder: () => !completed,
+            onStartShouldSetPanResponder: () => !completedRef.current && !updatingRef.current,
+            onMoveShouldSetPanResponder: () => !completedRef.current && !updatingRef.current,
             onPanResponderMove: (e, gesture) => {
-                let x = Math.max(0, Math.min(gesture.dx, MAX_SWIPE));
+                const x = Math.max(0, Math.min(gesture.dx, MAX_SWIPE));
                 pan.setValue(x);
             },
             onPanResponderRelease: (e, gesture) => {
@@ -43,9 +81,16 @@ const SwipeToComplete = ({ onComplete }) => {
                         toValue: MAX_SWIPE,
                         useNativeDriver: false,
                         bounciness: 0,
-                    }).start(() => {
-                        setCompleted(true);
-                        if (onComplete) onComplete();
+                    }).start(async () => {
+                        const ok = await onCompleteRef.current?.();
+                        if (!ok) {
+                            Animated.spring(pan, {
+                                toValue: 0,
+                                useNativeDriver: false,
+                                friction: 6,
+                                tension: 40,
+                            }).start();
+                        }
                     });
                 } else {
                     Animated.spring(pan, {
@@ -74,18 +119,22 @@ const SwipeToComplete = ({ onComplete }) => {
     return (
         <View style={styles.swipeTrack}>
             <Animated.View style={[styles.swipeFill, { width: fillWidth }]} />
-            <Animated.Text style={[styles.swipeText, { opacity: textOpacity }]}>
-                Swipe to mark completed
+            <Animated.Text style={[styles.swipeText, { opacity: completed ? 1 : textOpacity }]}>
+                {updating ? 'Updating...' : completed ? 'Service completed' : 'Swipe to mark completed'}
             </Animated.Text>
             <Animated.View
                 style={[styles.swipeThumb, { transform: [{ translateX: pan }] }]}
                 {...panResponder.panHandlers}
             >
-                <Ionicons
-                    name={completed ? "checkmark-done" : "chevron-forward"}
-                    size={22}
-                    color={colors.white}
-                />
+                {updating ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                    <Ionicons
+                        name={completed ? "checkmark-done" : "chevron-forward"}
+                        size={22}
+                        color={completed ? '#10B981' : colors.primary}
+                    />
+                )}
             </Animated.View>
         </View>
     );
@@ -93,15 +142,15 @@ const SwipeToComplete = ({ onComplete }) => {
 
 export default function ServiceDetailsScreen({ route, navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
 
-    const service = route?.params?.service || {
-        customer: 'Customer 2',
-        phone: '8160348894',
-        product: 'Aqua guard',
-        serviceNo: 'Service #2',
-        date: '17 Dec 2026',
-        status: 'Pending',
-    };
+    const routeService = route?.params?.service || null;
+    const serviceId = Number(route?.params?.serviceId || routeService?.id || 0);
+
+    const [service, setService] = useState(routeService || {});
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [updating, setUpdating] = useState(false);
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
@@ -112,6 +161,86 @@ export default function ServiceDetailsScreen({ route, navigation }) {
             Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         ]).start();
     }, []);
+
+    const loadDetails = useCallback(async (isRefresh = false) => {
+        if (!serviceId) {
+            setLoading(false);
+            return;
+        }
+        if (isRefresh) setRefreshing(true);
+        else if (!routeService) setLoading(true);
+
+        try {
+            const res = await fetchServiceDetails(serviceId);
+            if (res?.data) {
+                setService(res.data);
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to load service details.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [clearSession, routeService, serviceId]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadDetails(false);
+        }, [loadDetails])
+    );
+
+    const isDone = Number(service?.status) === 1;
+    const statusLabel = service?.status_label || (isDone ? 'Done' : 'Pending');
+    const statusColor = isDone ? '#10B981' : '#F59E0B';
+    const statusBg = isDone ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.14)';
+
+    const customerName = service?.customer_name || service?.customer || 'Customer';
+    const customerPhone = service?.customer_mobile || service?.phone || '-';
+    const customerAddress = service?.customer_address || service?.address || '-';
+    const productName = service?.product_name || service?.product || '-';
+    const productModel = service?.product_modal ? ` (${service.product_modal})` : '';
+    const serviceNumber = service?.service_number ? `#${service.service_number}` : (service?.serviceNo || '#1');
+    const scheduledDate = formatServiceDate(service?.service_date || service?.date);
+
+    const handleMarkCompleted = async () => {
+        if (!serviceId || updating || isDone) return false;
+        setUpdating(true);
+        try {
+            const res = await updateServiceStatus(serviceId, 1);
+            if (res?.data) {
+                setService(res.data);
+            } else {
+                setService((prev) => ({ ...prev, status: 1, status_label: 'Done' }));
+            }
+            return true;
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return false;
+            }
+            Alert.alert('Update Failed', err?.message || 'Unable to mark service as completed.');
+            return false;
+        } finally {
+            setUpdating(false);
+        }
+    };
+
+    const handleCall = () => {
+        const digits = String(customerPhone).replace(/\D/g, '');
+        if (!digits) return;
+        Linking.openURL(`tel:${digits}`);
+    };
+
+    const handleWhatsApp = () => {
+        const digits = String(customerPhone).replace(/\D/g, '');
+        if (!digits) return;
+        const waNumber = digits.length === 10 ? `91${digits}` : digits;
+        Linking.openURL(`https://wa.me/${waNumber}`);
+    };
 
     return (
         <View style={styles.container}>
@@ -131,9 +260,9 @@ export default function ServiceDetailsScreen({ route, navigation }) {
                     </TouchableOpacity>
 
                     <View style={styles.titleRow}>
-                        <View>
-                            <Text style={styles.headerTitle}>Service {service.serviceNo.replace('Service ', '')}</Text>
-                            <Text style={styles.headerSub}>{service.customer} • {service.product}</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.headerTitle}>Service {serviceNumber}</Text>
+                            <Text style={styles.headerSub}>{customerName} • {productName}{productModel}</Text>
                         </View>
                     </View>
                 </LinearGradient>
@@ -142,90 +271,109 @@ export default function ServiceDetailsScreen({ route, navigation }) {
             <ScrollView
                 contentContainerStyle={{ paddingBottom: 120 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadDetails(true)}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {/* --- 2X2 SUMMARY GRID --- */}
-                <Animated.View style={[styles.statsGrid, { opacity: fadeAnim }]}>
-                    <View style={styles.summaryCard}>
-                        <View style={styles.summaryIconWrap}>
-                            <Ionicons name="time-outline" size={20} color={colors.muted} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.summaryLabel}>Service Status</Text>
-                            <View style={styles.statusBadge}>
-                                <View style={styles.statusDot} />
-                                <Text style={styles.statusText}>{service.status}</Text>
+                {loading && !service?.customer_name && !service?.customer ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : (
+                    <>
+                        {/* --- 2X2 SUMMARY GRID --- */}
+                        <Animated.View style={[styles.statsGrid, { opacity: fadeAnim }]}>
+                            <View style={styles.summaryCard}>
+                                <View style={styles.summaryIconWrap}>
+                                    <Ionicons name="time-outline" size={20} color={colors.muted} />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.summaryLabel}>Service Status</Text>
+                                    <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
+                                        <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+                                        <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
+                                    </View>
+                                </View>
                             </View>
-                        </View>
-                    </View>
-                    <View style={styles.summaryCard}>
-                        <View style={styles.summaryIconWrap}>
-                            <Ionicons name="calendar-outline" size={20} color="#3B82F6" />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.summaryLabel}>Scheduled Date</Text>
-                            <Text style={styles.summaryValue}>{service.date}</Text>
-                        </View>
-                    </View>
-                </Animated.View>
+                            <View style={styles.summaryCard}>
+                                <View style={styles.summaryIconWrap}>
+                                    <Ionicons name="calendar-outline" size={20} color="#3B82F6" />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.summaryLabel}>Scheduled Date</Text>
+                                    <Text style={styles.summaryValue}>{scheduledDate}</Text>
+                                </View>
+                            </View>
+                        </Animated.View>
 
-                {/* --- CUSTOMER DETAILS --- */}
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.cardHeader}>
-                        <Ionicons name="person-outline" size={18} color={colors.primary} />
-                        <Text style={styles.cardTitle}>Customer Details</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Customer Name</Text>
-                        <Text style={styles.listValue}>{service.customer}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Mobile Number</Text>
-                        <Text style={[styles.listValue, { color: '#3B82F6' }]}>{service.phone}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Address</Text>
-                        <Text style={styles.listValue} numberOfLines={1}>Bapunagar</Text>
-                    </View>
-                </Animated.View>
+                        {/* --- CUSTOMER DETAILS --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <Ionicons name="person-outline" size={18} color={colors.primary} />
+                                <Text style={styles.cardTitle}>Customer Details</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Customer Name</Text>
+                                <Text style={styles.listValue}>{customerName}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Mobile Number</Text>
+                                <Text style={[styles.listValue, { color: '#3B82F6' }]}>{customerPhone}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Address</Text>
+                                <Text style={styles.listValue} numberOfLines={2}>{customerAddress}</Text>
+                            </View>
+                        </Animated.View>
 
-                {/* --- SERVICE DETAILS --- */}
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.cardHeader}>
-                        <Ionicons name="build-outline" size={18} color={colors.primary} />
-                        <Text style={styles.cardTitle}>Service Details</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Product</Text>
-                        <Text style={styles.listValue}>{service.product}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}># Service Number</Text>
-                        <Text style={styles.listValue}>{service.serviceNo}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Scheduled Date</Text>
-                        <Text style={styles.listValue}>{service.date}, 12:00 AM</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Status</Text>
-                        <View style={[styles.statusBadge, { backgroundColor: 'rgba(245, 158, 11, 0.15)' }]}>
-                            <View style={[styles.statusDot, { backgroundColor: '#F59E0B' }]} />
-                            <Text style={[styles.statusText, { color: '#F59E0B' }]}>{service.status}</Text>
-                        </View>
-                    </View>
-                </Animated.View>
+                        {/* --- SERVICE DETAILS --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <Ionicons name="build-outline" size={18} color={colors.primary} />
+                                <Text style={styles.cardTitle}>Service Details</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Product</Text>
+                                <Text style={styles.listValue}>{productName}{productModel}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}># Service Number</Text>
+                                <Text style={styles.listValue}>
+                                    {service?.total_services
+                                        ? `${serviceNumber} of ${service.total_services}`
+                                        : serviceNumber}
+                                </Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Scheduled Date</Text>
+                                <Text style={styles.listValue}>{scheduledDate}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Status</Text>
+                                <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
+                                    <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+                                    <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
+                                </View>
+                            </View>
+                        </Animated.View>
 
-                {/* --- BOTTOM CONTACT ACTIONS --- */}
-                <Animated.View style={[styles.contactRow, { opacity: fadeAnim }]}>
-                    <TouchableOpacity style={styles.contactBtnWhatsapp}>
-                        <Ionicons name="logo-whatsapp" size={20} color="#10B981" />
-                        <Text style={[styles.contactBtnText, { color: '#10B981' }]}>WhatsApp</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.contactBtnCall}>
-                        <Ionicons name="call-outline" size={20} color="#3B82F6" />
-                        <Text style={[styles.contactBtnText, { color: '#3B82F6' }]}>Call Customer</Text>
-                    </TouchableOpacity>
-                </Animated.View>
+                        {/* --- BOTTOM CONTACT ACTIONS --- */}
+                        <Animated.View style={[styles.contactRow, { opacity: fadeAnim }]}>
+                            <TouchableOpacity style={styles.contactBtnWhatsapp} onPress={handleWhatsApp}>
+                                <Ionicons name="logo-whatsapp" size={20} color="#10B981" />
+                                <Text style={[styles.contactBtnText, { color: '#10B981' }]}>WhatsApp</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.contactBtnCall} onPress={handleCall}>
+                                <Ionicons name="call-outline" size={20} color="#3B82F6" />
+                                <Text style={[styles.contactBtnText, { color: '#3B82F6' }]}>Call Customer</Text>
+                            </TouchableOpacity>
+                        </Animated.View>
+                    </>
+                )}
 
             </ScrollView>
 
@@ -236,7 +384,11 @@ export default function ServiceDetailsScreen({ route, navigation }) {
                     { bottom: Math.max(insets.bottom, 20), opacity: fadeAnim }
                 ]}
             >
-                <SwipeToComplete onComplete={() => console.log('Completed')} />
+                <SwipeToComplete
+                    completed={isDone}
+                    updating={updating}
+                    onComplete={handleMarkCompleted}
+                />
             </Animated.View>
         </View>
     );

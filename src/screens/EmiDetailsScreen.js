@@ -1,0 +1,590 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+    View,
+    Text,
+    ScrollView,
+    TouchableOpacity,
+    StyleSheet,
+    Animated,
+    Dimensions,
+    PanResponder,
+    ActivityIndicator,
+    RefreshControl,
+    Alert,
+    Linking,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
+import { colors } from '../theme/colors';
+import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { fetchEmiDetails, updateEmiStatus } from '../services/emiService';
+
+const { width } = Dimensions.get('window');
+
+// --- Swipe Constants ---
+const SWIPE_TRACK_WIDTH = width - 40;
+const THUMB_SIZE = 52;
+const SWIPE_PADDING = 4;
+const MAX_SWIPE = SWIPE_TRACK_WIDTH - THUMB_SIZE - (SWIPE_PADDING * 2);
+const SWIPE_THRESHOLD = MAX_SWIPE * 0.7;
+
+const SwipeToMarkPaid = ({ completed, updating, onComplete }) => {
+    const pan = useRef(new Animated.Value(completed ? MAX_SWIPE : 0)).current;
+    const completedRef = useRef(completed);
+    const updatingRef = useRef(updating);
+    const onCompleteRef = useRef(onComplete);
+
+    useEffect(() => {
+        completedRef.current = completed;
+        Animated.spring(pan, {
+            toValue: completed ? MAX_SWIPE : 0,
+            useNativeDriver: false,
+            friction: 7,
+            tension: 50,
+        }).start();
+    }, [completed, pan]);
+
+    useEffect(() => {
+        updatingRef.current = updating;
+    }, [updating]);
+
+    useEffect(() => {
+        onCompleteRef.current = onComplete;
+    }, [onComplete]);
+
+    const panResponder = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => !completedRef.current && !updatingRef.current,
+            onMoveShouldSetPanResponder: () => !completedRef.current && !updatingRef.current,
+            onPanResponderMove: (e, gesture) => {
+                const x = Math.max(0, Math.min(gesture.dx, MAX_SWIPE));
+                pan.setValue(x);
+            },
+            onPanResponderRelease: (e, gesture) => {
+                if (gesture.dx > SWIPE_THRESHOLD) {
+                    Animated.spring(pan, {
+                        toValue: MAX_SWIPE,
+                        useNativeDriver: false,
+                        bounciness: 0,
+                    }).start(async () => {
+                        const ok = await onCompleteRef.current?.();
+                        if (!ok) {
+                            Animated.spring(pan, {
+                                toValue: 0,
+                                useNativeDriver: false,
+                                friction: 6,
+                                tension: 40,
+                            }).start();
+                        }
+                    });
+                } else {
+                    Animated.spring(pan, {
+                        toValue: 0,
+                        useNativeDriver: false,
+                        friction: 6,
+                        tension: 40,
+                    }).start();
+                }
+            },
+        })
+    ).current;
+
+    const fillWidth = pan.interpolate({
+        inputRange: [0, MAX_SWIPE],
+        outputRange: [THUMB_SIZE + (SWIPE_PADDING * 2), SWIPE_TRACK_WIDTH],
+        extrapolate: 'clamp',
+    });
+
+    const textOpacity = pan.interpolate({
+        inputRange: [0, 30],
+        outputRange: [1, 0],
+        extrapolate: 'clamp',
+    });
+
+    return (
+        <View style={styles.swipeTrack}>
+            <Animated.View style={[styles.swipeFill, { width: fillWidth }]} />
+            <Animated.Text style={[styles.swipeText, { opacity: completed ? 1 : textOpacity }]}>
+                {updating ? 'Updating...' : completed ? 'EMI paid' : 'Swipe to mark paid'}
+            </Animated.Text>
+            <Animated.View
+                style={[styles.swipeThumb, { transform: [{ translateX: pan }] }]}
+                {...panResponder.panHandlers}
+            >
+                {updating ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                    <Ionicons
+                        name={completed ? "checkmark-done" : "chevron-forward"}
+                        size={22}
+                        color={completed ? '#10B981' : colors.primary}
+                    />
+                )}
+            </Animated.View>
+        </View>
+    );
+};
+
+const formatDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const formatRupees = (amount) => {
+    const num = Number(amount || 0);
+    return `₹${num.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+};
+
+export default function EmiDetailsScreen({ route, navigation }) {
+    const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
+
+    const routeEmi = route?.params?.emi || null;
+    const emiId = Number(route?.params?.emiId || routeEmi?.id || 0);
+
+    const [emi, setEmi] = useState(routeEmi || {});
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [updating, setUpdating] = useState(false);
+
+    const fadeAnim = useRef(new Animated.Value(0)).current;
+    const slideAnim = useRef(new Animated.Value(20)).current;
+
+    useEffect(() => {
+        Animated.parallel([
+            Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
+            Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
+        ]).start();
+    }, []);
+
+    const loadDetails = useCallback(async (isRefresh = false) => {
+        if (!emiId) {
+            setLoading(false);
+            return;
+        }
+        if (isRefresh) setRefreshing(true);
+        else if (!routeEmi) setLoading(true);
+
+        try {
+            const res = await fetchEmiDetails(emiId);
+            if (res?.data) {
+                setEmi(res.data);
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to load EMI details.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [clearSession, emiId, routeEmi]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadDetails(false);
+        }, [loadDetails])
+    );
+
+    const isPaid = Number(emi?.status) === 1;
+    const statusLabel = emi?.status_label || (isPaid ? 'Paid' : 'Pending');
+    const statusColor = isPaid ? '#059669' : '#D97706';
+    const statusBg = isPaid ? '#D1FAE5' : '#FEF3C7';
+    const statusDot = isPaid ? '#059669' : '#F59E0B';
+
+    const customerName = emi?.customer_name || 'Customer';
+    const customerMobile = emi?.customer_mobile || '-';
+    const customerAddress = emi?.customer_address || '-';
+    const productName = emi?.product_name || '-';
+    const productModel = emi?.product_modal || '-';
+    const emiNumber = emi?.emi_number || 1;
+    const emiDuration = emi?.emi_duration || 0;
+
+    const handleMarkPaid = async () => {
+        if (!emiId || updating || isPaid) return false;
+        setUpdating(true);
+        try {
+            const res = await updateEmiStatus(emiId, 1);
+            if (res?.data) {
+                setEmi(res.data);
+            } else {
+                setEmi((prev) => ({
+                    ...prev,
+                    status: 1,
+                    status_label: 'Paid',
+                }));
+            }
+            return true;
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return false;
+            }
+            Alert.alert('Update Failed', err?.message || 'Unable to mark EMI as paid.');
+            return false;
+        } finally {
+            setUpdating(false);
+        }
+    };
+
+    const handleCall = () => {
+        const digits = String(customerMobile).replace(/\D/g, '');
+        if (!digits) return;
+        Linking.openURL(`tel:${digits}`);
+    };
+
+    const handleWhatsApp = () => {
+        const digits = String(customerMobile).replace(/\D/g, '');
+        if (!digits) return;
+        const waNumber = digits.length === 10 ? `91${digits}` : digits;
+        Linking.openURL(`https://wa.me/${waNumber}`);
+    };
+
+    return (
+        <View style={styles.container}>
+            <StatusBar style="light" />
+
+            {/* --- HEADER --- */}
+            <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
+                <LinearGradient
+                    colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[styles.header, { paddingTop: insets.top + 10 }]}
+                >
+                    <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+                        <Ionicons name="arrow-back" size={20} color={colors.white} />
+                        <Text style={styles.backBtnText}>Back to EMIs</Text>
+                    </TouchableOpacity>
+
+                    <View style={styles.titleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.headerTitle}>
+                                EMI #{emiNumber}{emiDuration ? ` of ${emiDuration}` : ''}
+                            </Text>
+                            <Text style={styles.headerSub}>{customerName} • {productName}</Text>
+                        </View>
+                    </View>
+                </LinearGradient>
+            </Animated.View>
+
+            <ScrollView
+                contentContainerStyle={{ paddingBottom: 120 }}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadDetails(true)}
+                        tintColor={colors.primary}
+                    />
+                }
+            >
+                {loading && !emi?.customer_name ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : (
+                    <>
+                        {/* --- SUMMARY GRID --- */}
+                        <Animated.View style={[styles.statsGrid, { opacity: fadeAnim }]}>
+                            <View style={styles.summaryCard}>
+                                <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                    <Ionicons name="wallet-outline" size={20} color="#0284C7" />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.summaryLabel}>EMI Amount</Text>
+                                    <Text style={styles.summaryValue}>{formatRupees(emi?.emi_amount)}</Text>
+                                </View>
+                            </View>
+                            <View style={styles.summaryCard}>
+                                <View style={[styles.summaryIconWrap, { backgroundColor: statusBg }]}>
+                                    <Ionicons name="time-outline" size={20} color={statusColor} />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.summaryLabel}>Status</Text>
+                                    <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
+                                        <View style={[styles.statusDot, { backgroundColor: statusDot }]} />
+                                        <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
+                                    </View>
+                                </View>
+                            </View>
+                        </Animated.View>
+
+                        {/* --- CUSTOMER DETAILS --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <Ionicons name="person-outline" size={18} color={colors.primary} />
+                                <Text style={styles.cardTitle}>Customer Details</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Customer Name</Text>
+                                <Text style={styles.listValue}>{customerName}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Mobile Number</Text>
+                                <Text style={[styles.listValue, { color: '#3B82F6' }]}>{customerMobile}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Address</Text>
+                                <Text style={styles.listValue}>{customerAddress}</Text>
+                            </View>
+                        </Animated.View>
+
+                        {/* --- INSTALLMENT & ORDER DETAILS --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <Ionicons name="card-outline" size={18} color={colors.primary} />
+                                <Text style={styles.cardTitle}>Installment & Order Summary</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Product</Text>
+                                <Text style={styles.listValue}>{productName}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Model</Text>
+                                <Text style={styles.listValue}>{productModel}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Due Date</Text>
+                                <Text style={styles.listValue}>{formatDate(emi?.emi_date)}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Order Total</Text>
+                                <Text style={styles.listValue}>{formatRupees(emi?.price)}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Down Payment</Text>
+                                <Text style={styles.listValue}>{formatRupees(emi?.down_payment)}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Purchase Date</Text>
+                                <Text style={styles.listValue}>{formatDate(emi?.date_of_purchase)}</Text>
+                            </View>
+                        </Animated.View>
+
+                        {/* --- CONTACT ACTIONS --- */}
+                        <Animated.View style={[styles.contactRow, { opacity: fadeAnim }]}>
+                            <TouchableOpacity style={styles.contactBtnWhatsapp} onPress={handleWhatsApp}>
+                                <Ionicons name="logo-whatsapp" size={20} color="#10B981" />
+                                <Text style={[styles.contactBtnText, { color: '#10B981' }]}>WhatsApp</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.contactBtnCall} onPress={handleCall}>
+                                <Ionicons name="call-outline" size={20} color="#3B82F6" />
+                                <Text style={[styles.contactBtnText, { color: '#3B82F6' }]}>Call Customer</Text>
+                            </TouchableOpacity>
+                        </Animated.View>
+
+                    </>
+                )}
+            </ScrollView>
+
+            {/* --- FIXED SWIPE BUTTON --- */}
+            <Animated.View
+                style={[
+                    styles.swipeWrapper,
+                    { bottom: Math.max(insets.bottom, 20), opacity: fadeAnim }
+                ]}
+            >
+                <SwipeToMarkPaid
+                    completed={isPaid}
+                    updating={updating}
+                    onComplete={handleMarkPaid}
+                />
+            </Animated.View>
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+
+    header: {
+        paddingHorizontal: 20,
+        paddingBottom: 20,
+        borderBottomLeftRadius: 32,
+        borderBottomRightRadius: 32,
+    },
+    backBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        marginBottom: 16,
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderRadius: 20,
+    },
+    backBtnText: { color: colors.white, fontSize: 13, fontFamily: fonts.semiBold, marginLeft: 6 },
+    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+    headerTitle: { color: colors.white, fontSize: 22, fontFamily: fonts.extraBold },
+    headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 4, fontSize: 13, fontFamily: fonts.medium },
+
+    statsGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        paddingHorizontal: 15,
+        marginTop: 16,
+        justifyContent: 'space-between',
+    },
+    summaryCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: colors.white,
+        padding: 14,
+        borderRadius: 16,
+        width: '48%',
+        marginBottom: 12,
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+        elevation: 2,
+    },
+    summaryIconWrap: {
+        width: 36,
+        height: 36,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 10,
+    },
+    summaryLabel: { fontSize: 10, fontFamily: fonts.medium, color: colors.muted, marginBottom: 2 },
+    summaryValue: { fontSize: 13, fontFamily: fonts.bold, color: colors.text },
+
+    statusBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 8,
+        alignSelf: 'flex-start',
+        marginTop: 2,
+    },
+    statusDot: { width: 5, height: 5, borderRadius: 2.5, marginRight: 4 },
+    statusText: { fontSize: 10, fontFamily: fonts.bold },
+
+    card: {
+        backgroundColor: colors.white,
+        borderRadius: 16,
+        marginHorizontal: 20,
+        marginBottom: 16,
+        padding: 20,
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        elevation: 2,
+    },
+    cardHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.border,
+        paddingBottom: 12,
+    },
+    cardTitle: { fontSize: 16, fontFamily: fonts.bold, color: colors.text, marginLeft: 8 },
+    listRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: 'rgba(0,0,0,0.03)',
+    },
+    listLabel: { fontSize: 13, fontFamily: fonts.medium, color: colors.muted },
+    listValue: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.text, flex: 1, marginLeft: 12, textAlign: 'right' },
+
+    contactRow: {
+        flexDirection: 'row',
+        marginHorizontal: 20,
+        gap: 12,
+        marginTop: 4,
+        marginBottom: 14,
+    },
+    contactBtnWhatsapp: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: 50,
+        backgroundColor: '#ECFDF5',
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+    },
+    contactBtnCall: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: 50,
+        backgroundColor: '#EFF6FF',
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: '#3B82F6',
+    },
+    contactBtnText: { fontSize: 14, fontFamily: fonts.bold, marginLeft: 8 },
+
+    // --- SWIPE BUTTON STYLES ---
+    swipeWrapper: {
+        position: 'absolute',
+        left: 20,
+        right: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    swipeTrack: {
+        width: '100%',
+        height: THUMB_SIZE + (SWIPE_PADDING * 2),
+        backgroundColor: colors.primary,
+        borderRadius: (THUMB_SIZE + (SWIPE_PADDING * 2)) / 2,
+        justifyContent: 'center',
+        padding: SWIPE_PADDING,
+        overflow: 'hidden',
+    },
+    swipeFill: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        bottom: 0,
+        backgroundColor: '#10B981',
+        borderRadius: (THUMB_SIZE + (SWIPE_PADDING * 2)) / 2,
+    },
+    swipeText: {
+        position: 'absolute',
+        alignSelf: 'center',
+        fontFamily: fonts.bold,
+        color: colors.white,
+        fontSize: 14,
+        letterSpacing: 0.5,
+    },
+    swipeThumb: {
+        width: THUMB_SIZE,
+        height: THUMB_SIZE,
+        borderRadius: THUMB_SIZE / 2,
+        backgroundColor: colors.white,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.15,
+        shadowRadius: 4,
+        elevation: 5,
+    },
+});

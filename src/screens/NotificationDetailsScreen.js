@@ -1,11 +1,13 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-    View,
-    Text,
-    ScrollView,
-    TouchableOpacity,
-    StyleSheet,
+    ActivityIndicator,
+    Alert,
     Animated,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -13,10 +15,21 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import {
+    deleteNotification,
+    formatNotificationFullDate,
+    getNotificationTypeMeta,
+    markNotificationRead,
+} from '../services/notificationService';
 
 export default function NotificationDetailsScreen({ route, navigation }) {
     const insets = useSafeAreaInsets();
-    const { notification } = route.params || {};
+    const { clearSession } = useAuth();
+    const routeNotif = route?.params?.notification || null;
+
+    const [notification, setNotification] = useState(routeNotif);
+    const [deleting, setDeleting] = useState(false);
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
@@ -28,6 +41,64 @@ export default function NotificationDetailsScreen({ route, navigation }) {
         ]).start();
     }, []);
 
+    useEffect(() => {
+        if (!routeNotif?.id || Number(routeNotif?.is_read) === 1) return;
+        markNotificationRead(routeNotif.id)
+            .then(() => {
+                setNotification((prev) => (prev ? { ...prev, is_read: 1 } : prev));
+            })
+            .catch(async (err) => {
+                if (err?.status === 401) {
+                    await clearSession();
+                }
+            });
+    }, [routeNotif?.id, routeNotif?.is_read, clearSession]);
+
+    const meta = getNotificationTypeMeta(notification?.type);
+    const referenceId = Number(notification?.reference_id || 0);
+    const canOpenReference = Boolean(meta.routeName && meta.paramKey && referenceId > 0);
+    const isRead = Number(notification?.is_read) === 1;
+
+    const handleOpenReference = () => {
+        if (!canOpenReference) return;
+        navigation.navigate(meta.routeName, {
+            [meta.paramKey]: referenceId,
+        });
+    };
+
+    const confirmDelete = () => {
+        if (!notification?.id || deleting) return;
+        Alert.alert(
+            'Delete Notification',
+            'Are you sure you want to delete this notification?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: handleDelete,
+                },
+            ]
+        );
+    };
+
+    const handleDelete = async () => {
+        if (!notification?.id) return;
+        setDeleting(true);
+        try {
+            await deleteNotification(notification.id);
+            navigation.goBack();
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to delete notification.');
+        } finally {
+            setDeleting(false);
+        }
+    };
+
     return (
         <View style={styles.container}>
             <StatusBar style="light" />
@@ -38,29 +109,94 @@ export default function NotificationDetailsScreen({ route, navigation }) {
                     colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}
-                    style={[styles.header, { paddingTop: insets.top + 10 }]}
+                    style={[styles.header, { paddingTop: insets.top + 12 }]}
                 >
                     <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-                        <Ionicons name="arrow-back" size={20} color={colors.white} />
+                        <Ionicons name="arrow-back" size={18} color={colors.white} />
                         <Text style={styles.backBtnText}>Back to Notifications</Text>
                     </TouchableOpacity>
                     <Text style={styles.headerTitle}>Message Details</Text>
                 </LinearGradient>
             </Animated.View>
 
-            <ScrollView contentContainerStyle={{ paddingBottom: 40, paddingTop: 16 }}>
+            <ScrollView contentContainerStyle={{ paddingBottom: 40, paddingTop: 18 }}>
                 <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.iconWrap}>
-                        <Ionicons name="notifications" size={28} color={colors.primary} />
+                    <View style={[styles.iconWrap, { backgroundColor: meta.bg }]}>
+                        <Ionicons name={meta.icon} size={30} color={meta.color} />
                     </View>
-                    <Text style={styles.title}>{notification?.title || 'Notification Title'}</Text>
-                    <Text style={styles.time}>{notification?.time || 'Just now'}</Text>
+
+                    <View style={styles.badgesRow}>
+                        <View style={[styles.typeBadge, { backgroundColor: meta.bg }]}>
+                            <Text style={[styles.typeBadgeText, { color: meta.color }]}>
+                                {meta.label}
+                            </Text>
+                        </View>
+                        <View style={[styles.statusBadge, isRead ? styles.statusRead : styles.statusUnread]}>
+                            <Text style={[styles.statusText, isRead ? styles.statusReadText : styles.statusUnreadText]}>
+                                {isRead ? 'Read' : 'Unread'}
+                            </Text>
+                        </View>
+                    </View>
+
+                    <Text style={styles.title}>{notification?.title || 'Notification'}</Text>
+
+                    <View style={styles.timeRow}>
+                        <Ionicons name="time-outline" size={14} color={colors.muted} />
+                        <Text style={styles.time}>
+                            {formatNotificationFullDate(notification?.created_at)}
+                        </Text>
+                    </View>
 
                     <View style={styles.divider} />
 
                     <Text style={styles.message}>
                         {notification?.message || 'No message content available.'}
                     </Text>
+
+                    {!canOpenReference && referenceId > 0 ? (
+                        <View style={styles.refPill}>
+                            <Ionicons name="pricetag-outline" size={14} color={colors.muted} />
+                            <Text style={styles.refText}>
+                                {meta.label} Reference #{referenceId}
+                            </Text>
+                        </View>
+                    ) : null}
+
+                    {canOpenReference ? (
+                        <TouchableOpacity
+                            activeOpacity={0.85}
+                            style={styles.primaryBtnWrap}
+                            onPress={handleOpenReference}
+                        >
+                            <LinearGradient
+                                colors={[colors.primary, colors.primaryLight]}
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 0 }}
+                                style={styles.primaryBtn}
+                            >
+                                <Text style={styles.primaryBtnText}>{meta.actionLabel}</Text>
+                                <Ionicons name="arrow-forward" size={18} color={colors.white} />
+                            </LinearGradient>
+                        </TouchableOpacity>
+                    ) : null}
+
+                    {notification?.id ? (
+                        <TouchableOpacity
+                            activeOpacity={0.8}
+                            style={styles.deleteBtn}
+                            onPress={confirmDelete}
+                            disabled={deleting}
+                        >
+                            {deleting ? (
+                                <ActivityIndicator size="small" color={colors.error} />
+                            ) : (
+                                <>
+                                    <Ionicons name="trash-outline" size={17} color={colors.error} />
+                                    <Text style={styles.deleteBtnText}>Delete Notification</Text>
+                                </>
+                            )}
+                        </TouchableOpacity>
+                    ) : null}
                 </Animated.View>
             </ScrollView>
         </View>
@@ -73,35 +209,177 @@ const styles = StyleSheet.create({
     // Header
     header: {
         paddingHorizontal: 20,
-        paddingBottom: 20,
-        borderBottomLeftRadius: 32,
-        borderBottomRightRadius: 32,
+        paddingBottom: 22,
+        borderBottomLeftRadius: 30,
+        borderBottomRightRadius: 30,
     },
     backBtn: {
-        flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
-        marginBottom: 16, paddingVertical: 6, paddingHorizontal: 12,
-        backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 20,
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        marginBottom: 14,
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderRadius: 20,
     },
-    backBtnText: { color: colors.white, fontSize: 13, fontFamily: fonts.semiBold, marginLeft: 6 },
-    headerTitle: { color: colors.white, fontSize: 24, fontFamily: fonts.extraBold },
+    backBtnText: {
+        color: colors.white,
+        fontSize: 13,
+        fontFamily: fonts.semiBold,
+        marginLeft: 6,
+    },
+    headerTitle: {
+        color: colors.white,
+        fontSize: 24,
+        fontFamily: fonts.extraBold,
+    },
 
     // Detail Card
     card: {
-        backgroundColor: colors.white, borderRadius: 20,
-        marginHorizontal: 20, padding: 24,
+        backgroundColor: colors.white,
+        borderRadius: 22,
+        marginHorizontal: 20,
+        padding: 24,
         alignItems: 'center',
-        shadowColor: colors.primaryDark, shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.05, shadowRadius: 10, elevation: 3,
+        borderWidth: 1,
+        borderColor: '#EBF2FA',
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 10,
+        elevation: 3,
     },
     iconWrap: {
-        width: 60, height: 60, borderRadius: 30,
-        backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center',
+        width: 64,
+        height: 64,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 14,
+    },
+    badgesRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 12,
+    },
+    typeBadge: {
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 10,
+    },
+    typeBadgeText: {
+        fontSize: 12,
+        fontFamily: fonts.bold,
+    },
+    statusBadge: {
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 10,
+    },
+    statusRead: {
+        backgroundColor: '#F1F5F9',
+    },
+    statusUnread: {
+        backgroundColor: '#DBEAFE',
+    },
+    statusText: {
+        fontSize: 12,
+        fontFamily: fonts.semiBold,
+    },
+    statusReadText: {
+        color: colors.muted,
+    },
+    statusUnreadText: {
+        color: colors.primary,
+    },
+    title: {
+        fontSize: 20,
+        fontFamily: fonts.extraBold,
+        color: colors.text,
+        textAlign: 'center',
+        marginBottom: 8,
+    },
+    timeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        marginBottom: 20,
+    },
+    time: {
+        fontSize: 13,
+        fontFamily: fonts.medium,
+        color: colors.muted,
+    },
+
+    divider: {
+        width: '100%',
+        height: 1,
+        backgroundColor: colors.border,
+        marginBottom: 20,
+    },
+
+    message: {
+        fontSize: 15,
+        fontFamily: fonts.regular,
+        color: colors.text,
+        lineHeight: 24,
+        textAlign: 'center',
+        marginBottom: 18,
+    },
+    refPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: colors.inputBg,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
         marginBottom: 16,
     },
-    title: { fontSize: 20, fontFamily: fonts.extraBold, color: colors.text, textAlign: 'center', marginBottom: 6 },
-    time: { fontSize: 13, fontFamily: fonts.medium, color: colors.muted, marginBottom: 20 },
-
-    divider: { width: '100%', height: 1, backgroundColor: colors.border, marginBottom: 20 },
-
-    message: { fontSize: 15, fontFamily: fonts.regular, color: colors.text, lineHeight: 24, textAlign: 'center' },
+    refText: {
+        fontSize: 12,
+        fontFamily: fonts.semiBold,
+        color: colors.muted,
+    },
+    primaryBtnWrap: {
+        width: '100%',
+        marginTop: 6,
+        borderRadius: 14,
+        overflow: 'hidden',
+    },
+    primaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 14,
+        paddingHorizontal: 20,
+    },
+    primaryBtnText: {
+        color: colors.white,
+        fontSize: 15,
+        fontFamily: fonts.bold,
+    },
+    deleteBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        width: '100%',
+        marginTop: 12,
+        paddingVertical: 12,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#FECACA',
+        backgroundColor: '#FEF2F2',
+    },
+    deleteBtnText: {
+        color: colors.error,
+        fontSize: 14,
+        fontFamily: fonts.semiBold,
+    },
 });

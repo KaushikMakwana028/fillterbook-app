@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -7,50 +7,141 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
+    ActivityIndicator,
+    RefreshControl,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { fetchOrders } from '../services/orderService';
+import PaginationBar from '../components/PaginationBar';
 
-const ORDERS = [
-    { id: 'ORD-00011', customer: 'Dinesh giri', phone: '9730909972', product: 'Merlin', date: '27 Oct 2026', price: '₹0.00', payment: 'Cash' },
-    { id: 'ORD-00010', customer: 'Dinesh giri', phone: '9730909972', product: 'We care', date: '22 Oct 2026', price: '₹0.00', payment: 'Cash' },
-    { id: 'ORD-00009', customer: 'Aquaguard', phone: '0000000000', product: 'aquagraurd', date: '30 Sep 2026', price: '₹12,000.00', payment: 'Cash' },
-    { id: 'ORD-00008', customer: 'tejas', phone: '8070030700', product: 'Aquaguard', date: '01 Jan 2026', price: '₹12,000.00', payment: 'Cash' },
-    { id: 'ORD-00007', customer: 'Test', phone: '8128977777', product: 'Aqua guard01', date: '30 Sep 2026', price: '₹6,000.00', payment: 'Cash' },
-];
+const AVATAR_COLORS = ['#EC4899', '#8B5CF6', '#10B981', '#3B82F6', '#F59E0B', '#14B8A6'];
+const PER_PAGE = 10;
 
-const AVATAR_COLORS = ['#EC4899', '#8B5CF6', '#10B981', '#3B82F6', '#F59E0B'];
+const formatOrderDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const formatRupees = (amount) => {
+    const num = Number(amount || 0);
+    return `₹${num.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+};
 
 export default function OrdersScreen({ navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
+
+    const [orders, setOrders] = useState([]);
+    const [totalCount, setTotalCount] = useState(0);
+    const [page, setPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
     const [search, setSearch] = useState('');
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadingPage, setLoadingPage] = useState(false);
+    const [error, setError] = useState('');
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
-    const itemAnims = useRef(ORDERS.map(() => new Animated.Value(0))).current;
+    const searchTimer = useRef(null);
+    const scrollRef = useRef(null);
+    const stateRef = useRef({ search: '', page: 1, hasItems: false });
+    stateRef.current = { search, page, hasItems: orders.length > 0 };
 
     useEffect(() => {
         Animated.parallel([
             Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
             Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         ]).start();
+    }, []);
 
-        Animated.stagger(
-            50,
-            itemAnims.map((anim) =>
-                Animated.spring(anim, { toValue: 1, friction: 6, tension: 50, useNativeDriver: true })
-            )
-        ).start();
+    const loadOrders = useCallback(async ({
+        searchText = stateRef.current.search,
+        targetPage = stateRef.current.page,
+        isRefresh = false,
+        isPageSwitch = false,
+    } = {}) => {
+        if (isRefresh) {
+            setRefreshing(true);
+        } else if (isPageSwitch) {
+            setLoadingPage(true);
+        } else if (!stateRef.current.hasItems) {
+            setLoading(true);
+        }
+        setError('');
+
+        try {
+            const res = await fetchOrders({
+                search: searchText,
+                page: targetPage,
+                per_page: PER_PAGE,
+            });
+            const list = Array.isArray(res?.data) ? res.data : [];
+            const meta = res?.meta || {};
+            const total = Number(meta.total ?? res?.total_orders ?? list.length);
+
+            setOrders(list);
+            setTotalCount(total);
+            setPage(Number(meta.page ?? targetPage));
+            setLastPage(Number(meta.last_page ?? 1));
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            setError(err?.message || 'Unable to load orders.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+            setLoadingPage(false);
+        }
+    }, [clearSession]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadOrders();
+        }, [loadOrders])
+    );
+
+    const handleSearchChange = (text) => {
+        setSearch(text);
+        if (searchTimer.current) clearTimeout(searchTimer.current);
+        searchTimer.current = setTimeout(() => {
+            loadOrders({ searchText: text, targetPage: 1 });
+        }, 350);
+    };
+
+    const handlePageChange = (targetPage) => {
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+        loadOrders({ searchText: search, targetPage, isPageSwitch: true });
+    };
+
+    useEffect(() => {
+        return () => {
+            if (searchTimer.current) clearTimeout(searchTimer.current);
+        };
     }, []);
 
     const getInitials = (name) => {
-        const parts = name.trim().split(' ');
+        const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
         if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
-        return name.substring(0, 2).toUpperCase();
+        return (parts[0] || 'C').substring(0, 2).toUpperCase();
     };
 
     return (
@@ -67,7 +158,9 @@ export default function OrdersScreen({ navigation }) {
                 >
                     <View style={styles.headerTopRow}>
                         <View>
-                            <Text style={styles.headerTitle}>11 orders</Text>
+                            <Text style={styles.headerTitle}>
+                                {totalCount} {totalCount === 1 ? 'order' : 'orders'}
+                            </Text>
                             <Text style={styles.headerSub}>Manage and view all customer orders</Text>
                         </View>
                     </View>
@@ -83,82 +176,127 @@ export default function OrdersScreen({ navigation }) {
                         placeholder="Search order ID, customer, product..."
                         placeholderTextColor="#9FB0C5"
                         value={search}
-                        onChangeText={setSearch}
+                        onChangeText={handleSearchChange}
+                        returnKeyType="search"
                     />
+                    {search ? (
+                        <TouchableOpacity onPress={() => handleSearchChange('')}>
+                            <Ionicons name="close-circle" size={18} color={colors.muted} />
+                        </TouchableOpacity>
+                    ) : null}
                 </View>
             </Animated.View>
 
             {/* --- ORDER LIST --- */}
             <ScrollView
-                contentContainerStyle={{ paddingBottom: 40, paddingTop: 8 }}
+                ref={scrollRef}
+                contentContainerStyle={{ paddingBottom: 96, paddingTop: 8 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadOrders({ searchText: search, targetPage: page, isRefresh: true })}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {ORDERS.map((item, index) => {
-                    const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
-
-                    return (
-                        <Animated.View
-                            key={item.id}
-                            style={[
-                                styles.card,
-                                {
-                                    opacity: itemAnims[index],
-                                    transform: [
-                                        {
-                                            translateY: itemAnims[index].interpolate({
-                                                inputRange: [0, 1],
-                                                outputRange: [20, 0],
-                                            }),
-                                        },
-                                    ],
-                                },
-                            ]}
+                {loading && orders.length === 0 ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : error && orders.length === 0 ? (
+                    <View style={{ paddingVertical: 32, paddingHorizontal: 24, alignItems: 'center' }}>
+                        <Text style={[styles.footerText, { color: colors.error, marginBottom: 12 }]}>{error}</Text>
+                        <TouchableOpacity
+                            style={styles.retryBtn}
+                            onPress={() => loadOrders({ searchText: search, targetPage: 1, append: false })}
                         >
-                            <TouchableOpacity
-                                activeOpacity={0.7}
-                                // Navigate to Order Details
-                                onPress={() => navigation.navigate('OrderDetails', { order: item })}
+                            <Text style={styles.retryText}>Retry</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : orders.length === 0 ? (
+                    <Text style={styles.footerText}>No orders found</Text>
+                ) : (
+                    orders.map((item, index) => {
+                        const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
+                        const orderCode = item.order_code || `ORD-${String(item.id).padStart(5, '0')}`;
+                        const customerName = item.customer_name || item.customer || 'Customer';
+                        const phone = item.customer_mobile || item.phone || '-';
+                        const productName = item.product_name || item.product || '-';
+                        const dateLabel = formatOrderDate(item.date_of_purchase || item.date || item.created_at);
+                        const priceLabel = formatRupees(item.price ?? 0);
+                        const isEmi = Number(item.payment_type) === 1;
+                        const paymentLabel = item.payment_type_label || (isEmi ? 'EMI' : 'Cash');
+
+                        return (
+                            <Animated.View
+                                key={item.id ?? index}
+                                style={[
+                                    styles.card,
+                                    { opacity: fadeAnim },
+                                ]}
                             >
-                                <View style={styles.cardHeader}>
-                                    <Text style={styles.orderId}>{item.id}</Text>
-                                    <View style={styles.paymentBadge}>
-                                        <View style={styles.paymentDot} />
-                                        <Text style={styles.paymentText}>{item.payment}</Text>
+                                <TouchableOpacity
+                                    activeOpacity={0.7}
+                                    onPress={() => navigation.navigate('OrderDetails', { order: item, orderId: item.id })}
+                                >
+                                    <View style={styles.cardHeader}>
+                                        <Text style={styles.orderId}>{orderCode}</Text>
+                                        <View style={styles.paymentBadge}>
+                                            <View style={styles.paymentDot} />
+                                            <Text style={styles.paymentText}>{paymentLabel}</Text>
+                                        </View>
                                     </View>
-                                </View>
 
-                                <View style={styles.divider} />
+                                    <View style={styles.divider} />
 
-                                <View style={styles.customerRow}>
-                                    <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
-                                        <Text style={styles.avatarText}>{getInitials(item.customer)}</Text>
+                                    <View style={styles.customerRow}>
+                                        <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
+                                            <Text style={styles.avatarText}>{getInitials(customerName)}</Text>
+                                        </View>
+                                        <View style={{ flex: 1, marginRight: 8 }}>
+                                            <Text style={styles.customerName}>{customerName}</Text>
+                                            <Text style={styles.customerPhone}>{phone}</Text>
+                                        </View>
+                                        <Text style={styles.price}>{priceLabel}</Text>
                                     </View>
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={styles.customerName}>{item.customer}</Text>
-                                        <Text style={styles.customerPhone}>{item.phone}</Text>
-                                    </View>
-                                    <Text style={styles.price}>{item.price}</Text>
-                                </View>
 
-                                <View style={styles.detailsBox}>
-                                    <View style={styles.detailRow}>
-                                        <Ionicons name="cube-outline" size={16} color={colors.primary} />
-                                        <Text style={styles.detailText}>{item.product}</Text>
+                                    <View style={styles.detailsBox}>
+                                        <View style={[styles.detailRow, { marginRight: 8 }]}>
+                                            <Ionicons name="cube-outline" size={16} color={colors.primary} />
+                                            <Text style={styles.detailText} numberOfLines={1}>{productName}</Text>
+                                        </View>
+                                        <View style={styles.detailRow}>
+                                            <Ionicons name="calendar-outline" size={16} color={colors.primary} />
+                                            <Text style={styles.detailText}>{dateLabel}</Text>
+                                        </View>
                                     </View>
-                                    <View style={styles.detailRow}>
-                                        <Ionicons name="calendar-outline" size={16} color={colors.primary} />
-                                        <Text style={styles.detailText}>{item.date}</Text>
-                                    </View>
-                                </View>
-                            </TouchableOpacity>
-                        </Animated.View>
-                    );
-                })}
+                                </TouchableOpacity>
+                            </Animated.View>
+                        );
+                    })
+                )}
 
-                <Animated.Text style={[styles.footerText, { opacity: fadeAnim }]}>
-                    Showing 1 to 5 of 11 orders
-                </Animated.Text>
+                <PaginationBar
+                    page={page}
+                    lastPage={lastPage}
+                    totalCount={totalCount}
+                    currentCount={orders.length}
+                    perPage={PER_PAGE}
+                    loading={loadingPage}
+                    onPageChange={handlePageChange}
+                    itemLabel={totalCount === 1 ? 'order' : 'orders'}
+                />
             </ScrollView>
+
+            {/* --- STICKY + ADD ORDER BUTTON ABOVE BOTTOM BAR --- */}
+            <TouchableOpacity
+                activeOpacity={0.85}
+                style={styles.fab}
+                onPress={() => navigation.navigate('OrderForm', { mode: 'add' })}
+            >
+                <Ionicons name="add" size={28} color={colors.white} />
+            </TouchableOpacity>
 
         </View>
     );
@@ -220,4 +358,27 @@ const styles = StyleSheet.create({
 
     // Footer
     footerText: { textAlign: 'center', fontSize: 12, fontFamily: fonts.medium, color: colors.muted, marginTop: 10, marginBottom: 20 },
+    retryBtn: {
+        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 12,
+    },
+    retryText: { fontSize: 13, fontFamily: fonts.bold, color: colors.primary },
+    fab: {
+        position: 'absolute',
+        right: 20,
+        bottom: 18,
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: colors.primary,
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.28,
+        shadowRadius: 10,
+        elevation: 8,
+    },
 });

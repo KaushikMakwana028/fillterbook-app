@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -7,49 +7,271 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
+    ActivityIndicator,
+    RefreshControl,
+    Modal,
+    Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { addCustomService, fetchServices } from '../services/serviceService';
+import MonthYearFilter from '../components/MonthYearFilter';
+import PaginationBar from '../components/PaginationBar';
 
-const SERVICES = [
-    { id: '1', customer: 'Customer 2', phone: '8160348894', product: 'Aqua guard', serviceNo: '# Service 2', date: '17 Dec 2026', status: 'Pending' },
-    { id: '2', customer: 'Customer 2', phone: '8160348894', product: 'Test', serviceNo: '# Service 2', date: '17 Dec 2026', status: 'Pending' },
-    { id: '3', customer: 'Customer 1', phone: '8128966111', product: 'Aqua guard', serviceNo: '# Service 3', date: '17 Dec 2026', status: 'Pending' },
-    { id: '4', customer: 'Test', phone: '8128977777', product: 'Aqua guard01', serviceNo: '# Service 2', date: '30 Dec 2026', status: 'Pending' },
+const AVATAR_COLORS = ['#EF4444', '#8B5CF6', '#10B981', '#3B82F6', '#F59E0B', '#EC4899'];
+const PER_PAGE = 10;
+
+const STATUS_FILTERS = [
+    { key: '', label: 'All' },
+    { key: 'pending', label: 'Pending' },
+    { key: 'completed', label: 'Done' },
 ];
 
-const AVATAR_COLORS = ['#EF4444', '#EF4444', '#10B981', '#3B82F6'];
+const formatServiceDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const getTodayIso = () => new Date().toISOString().slice(0, 10);
 
 export default function ServicesScreen({ navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
+
+    const [services, setServices] = useState([]);
+    const [totalCount, setTotalCount] = useState(0);
+    const [statusFilter, setStatusFilter] = useState('');
+    const [monthFilter, setMonthFilter] = useState(() => String(new Date().getMonth() + 1));
+    const [yearFilter, setYearFilter] = useState(() => String(new Date().getFullYear()));
+    const [page, setPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
     const [search, setSearch] = useState('');
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadingPage, setLoadingPage] = useState(false);
+    const [error, setError] = useState('');
+
+    // Add Service Modal
+    const [addVisible, setAddVisible] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [form, setForm] = useState({
+        customer_name: '',
+        mobile: '',
+        address: '',
+        product_name: '',
+        total_services: '4',
+        service_interval: '3',
+        start_service_date: getTodayIso(),
+    });
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
-    const itemAnims = useRef(SERVICES.map(() => new Animated.Value(0))).current;
+    const searchTimer = useRef(null);
+    const scrollRef = useRef(null);
+    const stateRef = useRef({
+        search: '',
+        status: '',
+        month: String(new Date().getMonth() + 1),
+        year: String(new Date().getFullYear()),
+        page: 1,
+        hasItems: false,
+    });
+    stateRef.current = {
+        search,
+        status: statusFilter,
+        month: monthFilter,
+        year: yearFilter,
+        page,
+        hasItems: services.length > 0,
+    };
 
     useEffect(() => {
         Animated.parallel([
             Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
             Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         ]).start();
-
-        Animated.stagger(
-            60,
-            itemAnims.map((anim) =>
-                Animated.spring(anim, { toValue: 1, friction: 6, tension: 50, useNativeDriver: true })
-            )
-        ).start();
     }, []);
 
+    const loadServices = useCallback(async ({
+        searchText = stateRef.current.search,
+        status = stateRef.current.status,
+        month = stateRef.current.month,
+        year = stateRef.current.year,
+        targetPage = stateRef.current.page,
+        isRefresh = false,
+        isPageSwitch = false,
+    } = {}) => {
+        if (isRefresh) {
+            setRefreshing(true);
+        } else if (isPageSwitch) {
+            setLoadingPage(true);
+        } else if (!stateRef.current.hasItems) {
+            setLoading(true);
+        }
+        setError('');
+
+        try {
+            const res = await fetchServices({
+                search: searchText,
+                status,
+                month,
+                year,
+                page: targetPage,
+                per_page: PER_PAGE,
+            });
+            const list = Array.isArray(res?.data) ? res.data : [];
+            const meta = res?.meta || {};
+            const total = Number(meta.total ?? res?.total_services ?? list.length);
+
+            setServices(list);
+            setTotalCount(total);
+            setPage(Number(meta.current_page ?? meta.page ?? targetPage));
+            setLastPage(Number(meta.total_pages ?? meta.last_page ?? 1));
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            setError(err?.message || 'Unable to load services.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+            setLoadingPage(false);
+        }
+    }, [clearSession]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadServices();
+        }, [loadServices])
+    );
+
+    const handleSearchChange = (text) => {
+        setSearch(text);
+        if (searchTimer.current) clearTimeout(searchTimer.current);
+        searchTimer.current = setTimeout(() => {
+            loadServices({
+                searchText: text,
+                status: statusFilter,
+                month: monthFilter,
+                year: yearFilter,
+                targetPage: 1,
+            });
+        }, 350);
+    };
+
+    const handleStatusChange = (nextStatus) => {
+        setStatusFilter(nextStatus);
+        loadServices({
+            searchText: search,
+            status: nextStatus,
+            month: monthFilter,
+            year: yearFilter,
+            targetPage: 1,
+        });
+    };
+
+    const handleMonthYearChange = ({ month, year }) => {
+        setMonthFilter(month);
+        setYearFilter(year);
+        loadServices({
+            searchText: search,
+            status: statusFilter,
+            month,
+            year,
+            targetPage: 1,
+        });
+    };
+
+    const handlePageChange = (targetPage) => {
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+        loadServices({
+            searchText: search,
+            status: statusFilter,
+            month: monthFilter,
+            year: yearFilter,
+            targetPage,
+            isPageSwitch: true,
+        });
+    };
+
+    useEffect(() => {
+        return () => {
+            if (searchTimer.current) clearTimeout(searchTimer.current);
+        };
+    }, []);
+
+    const openAddModal = () => {
+        setForm({
+            customer_name: '',
+            mobile: '',
+            address: '',
+            product_name: '',
+            total_services: '4',
+            service_interval: '3',
+            start_service_date: getTodayIso(),
+        });
+        setAddVisible(true);
+    };
+
+    const handleAddService = async () => {
+        const cleanMobile = form.mobile.replace(/\D/g, '');
+        if (!form.customer_name.trim() || cleanMobile.length < 10 || !form.address.trim() || !form.product_name.trim()) {
+            Alert.alert('Required Fields', 'Please enter customer name, 10-digit mobile number, address, and product name.');
+            return;
+        }
+        const totalSrv = parseInt(form.total_services, 10) || 0;
+        const intervalMonths = parseInt(form.service_interval, 10) || 0;
+        if (totalSrv <= 0 || intervalMonths <= 0) {
+            Alert.alert('Validation', 'Total services and interval (months) must be greater than 0.');
+            return;
+        }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(form.start_service_date.trim())) {
+            Alert.alert('Validation', 'Start date must be in YYYY-MM-DD format.');
+            return;
+        }
+
+        setSaving(true);
+        try {
+            const res = await addCustomService({
+                customer_name: form.customer_name.trim(),
+                mobile: cleanMobile.slice(-10),
+                address: form.address.trim(),
+                product_name: form.product_name.trim(),
+                total_services: totalSrv,
+                service_interval: intervalMonths,
+                start_service_date: form.start_service_date.trim(),
+            });
+            setAddVisible(false);
+            Alert.alert('Added', res?.message || 'Service schedule added successfully.');
+            loadServices({ searchText: search, targetPage: 1, append: false });
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to add service schedule.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const getInitials = (name) => {
-        const parts = name.trim().split(' ');
+        const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
         if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
-        return name.substring(0, 2).toUpperCase();
+        return (parts[0] || 'C').substring(0, 2).toUpperCase();
     };
 
     return (
@@ -65,10 +287,19 @@ export default function ServicesScreen({ navigation }) {
                     style={[styles.header, { paddingTop: insets.top + 20 }]}
                 >
                     <View style={styles.headerTopRow}>
-                        <View>
-                            <Text style={styles.headerTitle}>4 services</Text>
-                            <Text style={styles.headerSub}>Track and manage customer service schedules</Text>
+                        <View style={{ flex: 1, marginRight: 10 }}>
+                            <Text style={styles.headerTitle}>
+                                {totalCount} {totalCount === 1 ? 'service' : 'services'}
+                            </Text>
+                            <Text style={styles.headerSub} numberOfLines={1}>
+                                Track and manage service schedules
+                            </Text>
                         </View>
+                        <MonthYearFilter
+                            month={monthFilter}
+                            year={yearFilter}
+                            onChange={handleMonthYearChange}
+                        />
                     </View>
                 </LinearGradient>
             </Animated.View>
@@ -82,88 +313,266 @@ export default function ServicesScreen({ navigation }) {
                         placeholder="Search customer, mobile, product..."
                         placeholderTextColor="#9FB0C5"
                         value={search}
-                        onChangeText={setSearch}
+                        onChangeText={handleSearchChange}
+                        returnKeyType="search"
                     />
+                    {search ? (
+                        <TouchableOpacity onPress={() => handleSearchChange('')}>
+                            <Ionicons name="close-circle" size={18} color={colors.muted} />
+                        </TouchableOpacity>
+                    ) : null}
+                </View>
+
+                <View style={styles.filterRow}>
+                    {STATUS_FILTERS.map((f) => {
+                        const active = statusFilter === f.key;
+                        return (
+                            <TouchableOpacity
+                                key={f.label}
+                                style={[styles.filterPill, active && styles.filterPillActive]}
+                                onPress={() => handleStatusChange(f.key)}
+                            >
+                                <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                                    {f.label}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
                 </View>
             </Animated.View>
 
             {/* --- SERVICE LIST --- */}
             <ScrollView
-                contentContainerStyle={{ paddingBottom: 40, paddingTop: 4 }}
+                ref={scrollRef}
+                contentContainerStyle={{ paddingBottom: 96, paddingTop: 4 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadServices({
+                            searchText: search,
+                            status: statusFilter,
+                            month: monthFilter,
+                            year: yearFilter,
+                            targetPage: page,
+                            isRefresh: true,
+                        })}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {SERVICES.map((item, index) => {
-                    const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
-
-                    return (
-                        <Animated.View
-                            key={item.id}
-                            style={[
-                                styles.card,
-                                {
-                                    opacity: itemAnims[index],
-                                    transform: [
-                                        {
-                                            translateY: itemAnims[index].interpolate({
-                                                inputRange: [0, 1],
-                                                outputRange: [20, 0],
-                                            }),
-                                        },
-                                    ],
-                                },
-                            ]}
+                {loading && services.length === 0 ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : error && services.length === 0 ? (
+                    <View style={{ paddingVertical: 32, paddingHorizontal: 24, alignItems: 'center' }}>
+                        <Text style={[styles.footerText, { color: colors.error, marginBottom: 12 }]}>{error}</Text>
+                        <TouchableOpacity
+                            style={styles.retryBtn}
+                            onPress={() => loadServices({
+                                searchText: search,
+                                status: statusFilter,
+                                month: monthFilter,
+                                year: yearFilter,
+                                targetPage: 1,
+                            })}
                         >
-                            <TouchableOpacity
-                                activeOpacity={0.7}
-                                // Navigate to details and pass the item data
-                                onPress={() => navigation.navigate('ServiceDetails', { service: item })}
+                            <Text style={styles.retryText}>Retry</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : services.length === 0 ? (
+                    <Text style={styles.footerText}>No services found</Text>
+                ) : (
+                    services.map((item, index) => {
+                        const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
+                        const isDone = Number(item.status) === 1;
+                        const statusLabel = item.status_label || (isDone ? 'Done' : 'Pending');
+                        const statusColor = isDone ? '#10B981' : '#F59E0B';
+                        const statusBg = isDone ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.1)';
+                        const customerName = item.customer_name || item.customer || 'Customer';
+                        const phone = item.customer_mobile || item.phone || '-';
+                        const product = item.product_name || item.product || '-';
+                        const serviceNoLabel = `# Service ${item.service_number || 1}`;
+                        const dateLabel = formatServiceDate(item.service_date || item.date);
+
+                        return (
+                            <Animated.View
+                                key={item.id ?? index}
+                                style={[
+                                    styles.card,
+                                    { opacity: fadeAnim },
+                                ]}
                             >
-                                {/* Card Header (Customer & Status) */}
-                                <View style={styles.cardHeader}>
-                                    <View style={styles.customerRow}>
-                                        <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
-                                            <Text style={styles.avatarText}>{getInitials(item.customer)}</Text>
+                                <TouchableOpacity
+                                    activeOpacity={0.7}
+                                    onPress={() => navigation.navigate('ServiceDetails', { service: item, serviceId: item.id })}
+                                >
+                                    {/* Card Header (Customer & Status) */}
+                                    <View style={styles.cardHeader}>
+                                        <View style={styles.customerRow}>
+                                            <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
+                                                <Text style={styles.avatarText}>{getInitials(customerName)}</Text>
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.customerName}>{customerName}</Text>
+                                                <Text style={styles.customerPhone}>{phone}</Text>
+                                            </View>
                                         </View>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={styles.customerName}>{item.customer}</Text>
-                                            <Text style={styles.customerPhone}>{item.phone}</Text>
+                                        <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
+                                            <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+                                            <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
                                         </View>
                                     </View>
-                                    <View style={styles.statusBadge}>
-                                        <View style={styles.statusDot} />
-                                        <Text style={styles.statusText}>{item.status}</Text>
+
+                                    <View style={styles.divider} />
+
+                                    {/* Product Info Row */}
+                                    <View style={styles.detailsRow}>
+                                        <Ionicons name="cube-outline" size={16} color={colors.primary} />
+                                        <Text style={styles.detailText}>{product}</Text>
                                     </View>
-                                </View>
 
-                                <View style={styles.divider} />
-
-                                {/* Product Info Row */}
-                                <View style={styles.detailsRow}>
-                                    <Ionicons name="cube-outline" size={16} color={colors.primary} />
-                                    <Text style={styles.detailText}>{item.product}</Text>
-                                </View>
-
-                                {/* Service No & Date Row */}
-                                <View style={styles.bottomRow}>
-                                    <View style={styles.serviceBadge}>
-                                        <Text style={styles.serviceBadgeText}>{item.serviceNo}</Text>
+                                    {/* Service No & Date Row */}
+                                    <View style={styles.bottomRow}>
+                                        <View style={styles.serviceBadge}>
+                                            <Text style={styles.serviceBadgeText}>{serviceNoLabel}</Text>
+                                        </View>
+                                        <View style={styles.dateWrap}>
+                                            <Ionicons name="calendar-outline" size={14} color={colors.muted} />
+                                            <Text style={styles.dateText}>{dateLabel}</Text>
+                                        </View>
                                     </View>
-                                    <View style={styles.dateWrap}>
-                                        <Ionicons name="calendar-outline" size={14} color={colors.muted} />
-                                        <Text style={styles.dateText}>{item.date}</Text>
-                                    </View>
-                                </View>
-                            </TouchableOpacity>
-                        </Animated.View>
-                    );
-                })}
+                                </TouchableOpacity>
+                            </Animated.View>
+                        );
+                    })
+                )}
 
-                {/* Footer Text */}
-                <Animated.Text style={[styles.footerText, { opacity: fadeAnim }]}>
-                    Showing 1 to 4 of 4 services
-                </Animated.Text>
+                <PaginationBar
+                    page={page}
+                    lastPage={lastPage}
+                    totalCount={totalCount}
+                    currentCount={services.length}
+                    perPage={PER_PAGE}
+                    loading={loadingPage}
+                    onPageChange={handlePageChange}
+                    itemLabel={totalCount === 1 ? 'service' : 'services'}
+                />
             </ScrollView>
 
+            {/* --- STICKY ADD SERVICE BUTTON ABOVE BOTTOM BAR --- */}
+            <TouchableOpacity
+                activeOpacity={0.85}
+                style={styles.fab}
+                onPress={openAddModal}
+            >
+                <Ionicons name="add" size={28} color={colors.white} />
+            </TouchableOpacity>
+
+            {/* --- ADD SERVICE MODAL --- */}
+            <Modal visible={addVisible} transparent animationType="fade" onRequestClose={() => setAddVisible(false)}>
+                <View style={styles.modalBackdrop}>
+                    <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
+                        <View style={styles.modalCard}>
+                            <Text style={styles.modalTitle}>Add Service Schedule</Text>
+
+                            <Text style={styles.modalLabel}>Customer Name *</Text>
+                            <TextInput
+                                style={styles.modalInput}
+                                value={form.customer_name}
+                                onChangeText={(t) => setForm((p) => ({ ...p, customer_name: t }))}
+                                placeholder="Customer name"
+                                placeholderTextColor="#9FB0C5"
+                            />
+
+                            <Text style={styles.modalLabel}>Mobile Number *</Text>
+                            <TextInput
+                                style={styles.modalInput}
+                                value={form.mobile}
+                                onChangeText={(t) => setForm((p) => ({ ...p, mobile: t.replace(/\D/g, '') }))}
+                                keyboardType="number-pad"
+                                maxLength={10}
+                                placeholder="10-digit mobile number"
+                                placeholderTextColor="#9FB0C5"
+                            />
+
+                            <Text style={styles.modalLabel}>Address *</Text>
+                            <TextInput
+                                style={styles.modalInput}
+                                value={form.address}
+                                onChangeText={(t) => setForm((p) => ({ ...p, address: t }))}
+                                placeholder="Customer address"
+                                placeholderTextColor="#9FB0C5"
+                            />
+
+                            <Text style={styles.modalLabel}>Product Name *</Text>
+                            <TextInput
+                                style={styles.modalInput}
+                                value={form.product_name}
+                                onChangeText={(t) => setForm((p) => ({ ...p, product_name: t }))}
+                                placeholder="e.g. Aqua guard"
+                                placeholderTextColor="#9FB0C5"
+                            />
+
+                            <View style={styles.modalRow}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.modalLabel}>Total Services *</Text>
+                                    <TextInput
+                                        style={styles.modalInput}
+                                        value={form.total_services}
+                                        onChangeText={(t) => setForm((p) => ({ ...p, total_services: t.replace(/\D/g, '') }))}
+                                        keyboardType="number-pad"
+                                        placeholder="4"
+                                        placeholderTextColor="#9FB0C5"
+                                    />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.modalLabel}>Interval (Months) *</Text>
+                                    <TextInput
+                                        style={styles.modalInput}
+                                        value={form.service_interval}
+                                        onChangeText={(t) => setForm((p) => ({ ...p, service_interval: t.replace(/\D/g, '') }))}
+                                        keyboardType="number-pad"
+                                        placeholder="3"
+                                        placeholderTextColor="#9FB0C5"
+                                    />
+                                </View>
+                            </View>
+
+                            <Text style={styles.modalLabel}>Start Date (YYYY-MM-DD) *</Text>
+                            <TextInput
+                                style={styles.modalInput}
+                                value={form.start_service_date}
+                                onChangeText={(t) => setForm((p) => ({ ...p, start_service_date: t }))}
+                                placeholder="2026-12-02"
+                                placeholderTextColor="#9FB0C5"
+                            />
+
+                            <View style={styles.modalActions}>
+                                <TouchableOpacity
+                                    style={styles.modalCancelBtn}
+                                    disabled={saving}
+                                    onPress={() => setAddVisible(false)}
+                                >
+                                    <Text style={styles.modalCancelText}>Cancel</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={styles.modalSaveBtn}
+                                    disabled={saving}
+                                    onPress={handleAddService}
+                                >
+                                    {saving ? (
+                                        <ActivityIndicator size="small" color={colors.white} />
+                                    ) : (
+                                        <Text style={styles.modalSaveText}>Save</Text>
+                                    )}
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </ScrollView>
+                </View>
+            </Modal>
         </View>
     );
 }
@@ -190,8 +599,27 @@ const styles = StyleSheet.create({
     searchSection: {
         paddingHorizontal: 20,
         marginTop: -26,
-        marginBottom: 16,
+        marginBottom: 12,
     },
+    filterRow: {
+        flexDirection: 'row',
+        gap: 8,
+        marginTop: 12,
+    },
+    filterPill: {
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+        borderRadius: 20,
+        backgroundColor: colors.white,
+        borderWidth: 1,
+        borderColor: colors.border,
+    },
+    filterPillActive: {
+        backgroundColor: colors.primary,
+        borderColor: colors.primary,
+    },
+    filterText: { fontSize: 12, fontFamily: fonts.bold, color: colors.muted },
+    filterTextActive: { color: colors.white },
     searchBox: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -337,4 +765,83 @@ const styles = StyleSheet.create({
         marginTop: 10,
         marginBottom: 20,
     },
+    retryBtn: {
+        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 12,
+    },
+    retryText: {
+        fontSize: 13,
+        fontFamily: fonts.bold,
+        color: colors.primary,
+    },
+    fab: {
+        position: 'absolute',
+        right: 20,
+        bottom: 18,
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: colors.primary,
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.28,
+        shadowRadius: 10,
+        elevation: 8,
+    },
+
+    // Modal
+    modalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(15, 23, 42, 0.45)',
+        justifyContent: 'center',
+    },
+    modalScroll: {
+        flexGrow: 1,
+        justifyContent: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 30,
+    },
+    modalCard: {
+        backgroundColor: colors.white,
+        borderRadius: 20,
+        padding: 20,
+    },
+    modalTitle: { fontSize: 18, fontFamily: fonts.bold, color: colors.text, marginBottom: 10 },
+    modalLabel: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.muted, marginBottom: 6, marginTop: 10 },
+    modalInput: {
+        height: 46,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.inputBg,
+        paddingHorizontal: 12,
+        fontSize: 14,
+        fontFamily: fonts.medium,
+        color: colors.text,
+    },
+    modalRow: { flexDirection: 'row', gap: 10 },
+    modalActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
+    modalCancelBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    modalCancelText: { fontSize: 14, fontFamily: fonts.bold, color: colors.muted },
+    modalSaveBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        backgroundColor: colors.primary,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    modalSaveText: { fontSize: 14, fontFamily: fonts.bold, color: colors.white },
 });

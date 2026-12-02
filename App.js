@@ -15,6 +15,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 
 import BottomBar from './src/components/BottomBar';
+import { AuthProvider, useAuth } from './src/context/AuthContext';
 import LoginScreen from './src/screens/LoginScreen';
 import SignupScreen from './src/screens/SignupScreen';
 import OtpVerifyScreen from './src/screens/OtpVerifyScreen';
@@ -22,6 +23,7 @@ import HomeScreen from './src/screens/HomeScreen';
 import CustomersScreen from './src/screens/CustomersScreen';
 import OrdersScreen from './src/screens/OrdersScreen';
 import AmcContractsScreen from './src/screens/AmcContractsScreen';
+import AmcFormScreen from './src/screens/AmcFormScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 // import ComplaintsScreen from './src/screens/ComplaintsScreen'; // Uncomment when created
 
@@ -29,11 +31,16 @@ import { colors } from './src/theme/colors';
 import ServicesScreen from './src/screens/ServicesScreen';
 import ServiceDetailsScreen from './src/screens/ServiceDetailsScreen';
 import OrderDetailsScreen from './src/screens/OrderDetailsScreen';
+import OrderFormScreen from './src/screens/OrderFormScreen';
 import AmcDetailsScreen from './src/screens/AmcDetailsScreen';
 import ManageProfileScreen from './src/screens/ManageProfileScreen';
 import CustomerDetailsScreen from './src/screens/CustomerDetailsScreen';
 import NotificationDetailsScreen from './src/screens/NotificationDetailsScreen';
 import NotificationsScreen from './src/screens/NotificationsScreen';
+import ProductsScreen from './src/screens/ProductsScreen';
+import ProductDetailsScreen from './src/screens/ProductDetailsScreen';
+import EmiScreen from './src/screens/EmiScreen';
+import EmiDetailsScreen from './src/screens/EmiDetailsScreen';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -56,7 +63,7 @@ function MainTabs() {
   );
 }
 
-export default function App() {
+function AppNavigator() {
   const [fontsLoaded] = useFonts({
     Urbanist_400Regular,
     Urbanist_500Medium,
@@ -64,12 +71,15 @@ export default function App() {
     Urbanist_700Bold,
     Urbanist_800ExtraBold,
   });
+  const { isAuthenticated, authLoading } = useAuth();
 
   useEffect(() => {
-    if (fontsLoaded) SplashScreen.hideAsync();
-  }, [fontsLoaded]);
+    if (fontsLoaded && !authLoading) {
+      SplashScreen.hideAsync();
+    }
+  }, [fontsLoaded, authLoading]);
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded || authLoading) {
     return (
       <View style={styles.loader}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -78,29 +88,46 @@ export default function App() {
   }
 
   return (
-    <SafeAreaProvider>
-      <NavigationContainer>
-        <Stack.Navigator
-          initialRouteName="Login"
-          screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-        >
-          {/* Auth Stack */}
-          <Stack.Screen name="Login" component={LoginScreen} />
-          <Stack.Screen name="Signup" component={SignupScreen} />
-          <Stack.Screen name="OtpVerify" component={OtpVerifyScreen} />
+    <NavigationContainer>
+      <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+        {isAuthenticated ? (
+          <>
+            {/* Main App Stack */}
+            <Stack.Screen name="Main" component={MainTabs} />
+            <Stack.Screen name="ServiceDetails" component={ServiceDetailsScreen} />
+            <Stack.Screen name="OrderDetails" component={OrderDetailsScreen} />
+            <Stack.Screen name="OrderForm" component={OrderFormScreen} />
+            <Stack.Screen name="AmcDetails" component={AmcDetailsScreen} />
+            <Stack.Screen name="AmcForm" component={AmcFormScreen} />
+            <Stack.Screen name="ManageProfile" component={ManageProfileScreen} />
+            <Stack.Screen name="Customers" component={CustomersScreen} />
+            <Stack.Screen name="CustomerDetails" component={CustomerDetailsScreen} />
+            <Stack.Screen name="Products" component={ProductsScreen} />
+            <Stack.Screen name="ProductDetails" component={ProductDetailsScreen} />
+            <Stack.Screen name="Emi" component={EmiScreen} />
+            <Stack.Screen name="EmiDetails" component={EmiDetailsScreen} />
+            <Stack.Screen name="Notifications" component={NotificationsScreen} />
+            <Stack.Screen name="NotificationDetails" component={NotificationDetailsScreen} />
+          </>
+        ) : (
+          <>
+            {/* Auth Stack */}
+            <Stack.Screen name="Login" component={LoginScreen} />
+            <Stack.Screen name="Signup" component={SignupScreen} />
+            <Stack.Screen name="OtpVerify" component={OtpVerifyScreen} />
+          </>
+        )}
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
 
-          {/* Main App Stack */}
-          <Stack.Screen name="Main" component={MainTabs} />
-          <Stack.Screen name="ServiceDetails" component={ServiceDetailsScreen} />
-          <Stack.Screen name="OrderDetails" component={OrderDetailsScreen} />
-          <Stack.Screen name="AmcDetails" component={AmcDetailsScreen} />
-          <Stack.Screen name="ManageProfile" component={ManageProfileScreen} />
-          <Stack.Screen name="Customers" component={CustomersScreen} />
-          <Stack.Screen name="CustomerDetails" component={CustomerDetailsScreen} />
-          <Stack.Screen name="Notifications" component={NotificationsScreen} />
-          <Stack.Screen name="NotificationDetails" component={NotificationDetailsScreen} />
-        </Stack.Navigator>
-      </NavigationContainer>
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AuthProvider>
+        <AppNavigator />
+      </AuthProvider>
     </SafeAreaProvider>
   );
 }

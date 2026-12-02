@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -7,65 +7,141 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
+    ActivityIndicator,
+    RefreshControl,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { fetchAmcs } from '../services/amcService';
+import PaginationBar from '../components/PaginationBar';
 
-const AMC_CONTRACTS = [
-    {
-        id: '1',
-        customer: 'Customer 2',
-        phone: '8160348894',
-        product: 'Test',
-        startDate: '30 Sep 2026',
-        endDate: '30 Sep 2027',
-        value: '₹4,500.00',
-        status: 'Active'
-    },
-    {
-        id: '2',
-        customer: 'Test',
-        phone: '8128977777',
-        product: 'Aqua guard01',
-        startDate: '30 Sep 2026',
-        endDate: '30 Sep 2027',
-        value: '₹5,000.00',
-        status: 'Active'
-    },
-];
+const AVATAR_COLORS = ['#EF4444', '#10B981', '#3B82F6', '#8B5CF6', '#F59E0B', '#EC4899'];
+const PER_PAGE = 10;
 
-const AVATAR_COLORS = ['#EF4444', '#10B981'];
+const formatAmcDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const formatRupees = (amount) => {
+    const num = Number(amount || 0);
+    return `₹${num.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+};
 
 export default function AmcContractsScreen({ navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
+
+    const [contracts, setContracts] = useState([]);
+    const [totalCount, setTotalCount] = useState(0);
+    const [page, setPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
     const [search, setSearch] = useState('');
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadingPage, setLoadingPage] = useState(false);
+    const [error, setError] = useState('');
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
-    const itemAnims = useRef(AMC_CONTRACTS.map(() => new Animated.Value(0))).current;
+    const searchTimer = useRef(null);
+    const scrollRef = useRef(null);
+    const stateRef = useRef({ search: '', page: 1, hasItems: false });
+    stateRef.current = { search, page, hasItems: contracts.length > 0 };
 
     useEffect(() => {
         Animated.parallel([
             Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
             Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         ]).start();
+    }, []);
 
-        Animated.stagger(
-            60,
-            itemAnims.map((anim) =>
-                Animated.spring(anim, { toValue: 1, friction: 6, tension: 50, useNativeDriver: true })
-            )
-        ).start();
+    const loadAmcs = useCallback(async ({
+        searchText = stateRef.current.search,
+        targetPage = stateRef.current.page,
+        isRefresh = false,
+        isPageSwitch = false,
+    } = {}) => {
+        if (isRefresh) {
+            setRefreshing(true);
+        } else if (isPageSwitch) {
+            setLoadingPage(true);
+        } else if (!stateRef.current.hasItems) {
+            setLoading(true);
+        }
+        setError('');
+
+        try {
+            const res = await fetchAmcs({
+                search: searchText,
+                page: targetPage,
+                per_page: PER_PAGE,
+            });
+            const list = Array.isArray(res?.data) ? res.data : [];
+            const meta = res?.meta || {};
+            const total = Number(meta.total ?? res?.total_amc ?? list.length);
+
+            setContracts(list);
+            setTotalCount(total);
+            setPage(Number(meta.page ?? targetPage));
+            setLastPage(Number(meta.last_page ?? 1));
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            setError(err?.message || 'Unable to load AMC contracts.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+            setLoadingPage(false);
+        }
+    }, [clearSession]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadAmcs();
+        }, [loadAmcs])
+    );
+
+    const handleSearchChange = (text) => {
+        setSearch(text);
+        if (searchTimer.current) clearTimeout(searchTimer.current);
+        searchTimer.current = setTimeout(() => {
+            loadAmcs({ searchText: text, targetPage: 1 });
+        }, 350);
+    };
+
+    const handlePageChange = (targetPage) => {
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+        loadAmcs({ searchText: search, targetPage, isPageSwitch: true });
+    };
+
+    useEffect(() => {
+        return () => {
+            if (searchTimer.current) clearTimeout(searchTimer.current);
+        };
     }, []);
 
     const getInitials = (name) => {
-        const parts = name.trim().split(' ');
+        const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
         if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
-        return name.substring(0, 2).toUpperCase();
+        return (parts[0] || 'C').substring(0, 2).toUpperCase();
     };
 
     return (
@@ -82,7 +158,9 @@ export default function AmcContractsScreen({ navigation }) {
                 >
                     <View style={styles.headerTopRow}>
                         <View>
-                            <Text style={styles.headerTitle}>2 contracts</Text>
+                            <Text style={styles.headerTitle}>
+                                {totalCount} {totalCount === 1 ? 'contract' : 'contracts'}
+                            </Text>
                             <Text style={styles.headerSub}>Manage and track all customer AMC contracts</Text>
                         </View>
                     </View>
@@ -98,91 +176,137 @@ export default function AmcContractsScreen({ navigation }) {
                         placeholder="Search customer, mobile, product..."
                         placeholderTextColor="#9FB0C5"
                         value={search}
-                        onChangeText={setSearch}
+                        onChangeText={handleSearchChange}
+                        returnKeyType="search"
                     />
+                    {search ? (
+                        <TouchableOpacity onPress={() => handleSearchChange('')}>
+                            <Ionicons name="close-circle" size={18} color={colors.muted} />
+                        </TouchableOpacity>
+                    ) : null}
                 </View>
             </Animated.View>
 
             {/* --- AMC LIST --- */}
             <ScrollView
-                contentContainerStyle={{ paddingBottom: 40, paddingTop: 4 }}
+                ref={scrollRef}
+                contentContainerStyle={{ paddingBottom: 96, paddingTop: 4 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadAmcs({ searchText: search, targetPage: page, isRefresh: true })}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {AMC_CONTRACTS.map((item, index) => {
-                    const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
-
-                    return (
-                        <Animated.View
-                            key={item.id}
-                            style={[
-                                styles.card,
-                                {
-                                    opacity: itemAnims[index],
-                                    transform: [
-                                        {
-                                            translateY: itemAnims[index].interpolate({
-                                                inputRange: [0, 1],
-                                                outputRange: [20, 0],
-                                            }),
-                                        },
-                                    ],
-                                },
-                            ]}
+                {loading && contracts.length === 0 ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : error && contracts.length === 0 ? (
+                    <View style={{ paddingVertical: 32, paddingHorizontal: 24, alignItems: 'center' }}>
+                        <Text style={[styles.footerText, { color: colors.error, marginBottom: 12 }]}>{error}</Text>
+                        <TouchableOpacity
+                            style={styles.retryBtn}
+                            onPress={() => loadAmcs({ searchText: search, targetPage: 1, append: false })}
                         >
-                            <TouchableOpacity
-                                activeOpacity={0.7}
-                                // Navigate to AMC Details
-                                onPress={() => navigation.navigate('AmcDetails', { amc: item })}
+                            <Text style={styles.retryText}>Retry</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : contracts.length === 0 ? (
+                    <Text style={styles.footerText}>No AMC contracts found</Text>
+                ) : (
+                    contracts.map((item, index) => {
+                        const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
+                        const customerName = item.customer_name || item.customer || 'Customer';
+                        const phone = item.customer_mobile || item.phone || '-';
+                        const productName = item.product_name || item.product || '-';
+                        const statusLabel = item.status_label || (Number(item.status) === 1 ? 'Active' : 'Expired');
+                        const isActive = statusLabel.toLowerCase() === 'active';
+                        const statusColor = isActive ? '#10B981' : '#EF4444';
+                        const statusBg = isActive ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)';
+                        const startDate = formatAmcDate(item.start_date || item.startDate);
+                        const endDate = formatAmcDate(item.end_date || item.endDate);
+                        const amount = formatRupees(item.amc_amount ?? item.value ?? 0);
+
+                        return (
+                            <Animated.View
+                                key={item.id ?? index}
+                                style={[
+                                    styles.card,
+                                    { opacity: fadeAnim },
+                                ]}
                             >
-                                {/* Card Header (Customer & Status) */}
-                                <View style={styles.cardHeader}>
-                                    <View style={styles.customerRow}>
-                                        <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
-                                            <Text style={styles.avatarText}>{getInitials(item.customer)}</Text>
+                                <TouchableOpacity
+                                    activeOpacity={0.7}
+                                    onPress={() => navigation.navigate('AmcDetails', { amc: item, amcId: item.id })}
+                                >
+                                    {/* Card Header (Customer & Status) */}
+                                    <View style={styles.cardHeader}>
+                                        <View style={styles.customerRow}>
+                                            <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
+                                                <Text style={styles.avatarText}>{getInitials(customerName)}</Text>
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.customerName}>{customerName}</Text>
+                                                <Text style={styles.customerPhone}>{phone}</Text>
+                                            </View>
                                         </View>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={styles.customerName}>{item.customer}</Text>
-                                            <Text style={styles.customerPhone}>{item.phone}</Text>
+                                        <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
+                                            <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+                                            <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
                                         </View>
                                     </View>
-                                    <View style={styles.statusBadge}>
-                                        <View style={styles.statusDot} />
-                                        <Text style={styles.statusText}>{item.status}</Text>
-                                    </View>
-                                </View>
 
-                                <View style={styles.divider} />
+                                    <View style={styles.divider} />
 
-                                {/* Product & Value Row */}
-                                <View style={styles.productValueRow}>
-                                    <View style={styles.productWrap}>
-                                        <Ionicons name="shield-checkmark-outline" size={18} color={colors.primary} />
-                                        <Text style={styles.productName}>{item.product}</Text>
+                                    {/* Product & Value Row */}
+                                    <View style={styles.productValueRow}>
+                                        <View style={styles.productWrap}>
+                                            <Ionicons name="shield-checkmark-outline" size={18} color={colors.primary} />
+                                            <Text style={styles.productName}>{productName}</Text>
+                                        </View>
+                                        <Text style={styles.valueText}>{amount}</Text>
                                     </View>
-                                    <Text style={styles.valueText}>{item.value}</Text>
-                                </View>
 
-                                {/* Validity Period Box */}
-                                <View style={styles.validityBox}>
-                                    <View style={styles.validityLabelWrap}>
-                                        <Text style={styles.validityLabel}>Validity</Text>
+                                    {/* Validity Period Box */}
+                                    <View style={styles.validityBox}>
+                                        <View style={styles.validityLabelWrap}>
+                                            <Text style={styles.validityLabel}>Validity</Text>
+                                        </View>
+                                        <View style={styles.validityDates}>
+                                            <Text style={styles.dateText}>{startDate}</Text>
+                                            <Ionicons name="arrow-forward" size={14} color={colors.muted} style={{ marginHorizontal: 6 }} />
+                                            <Text style={styles.dateTextBold}>{endDate}</Text>
+                                        </View>
                                     </View>
-                                    <View style={styles.validityDates}>
-                                        <Text style={styles.dateText}>{item.startDate}</Text>
-                                        <Ionicons name="arrow-forward" size={14} color={colors.muted} style={{ marginHorizontal: 6 }} />
-                                        <Text style={styles.dateTextBold}>{item.endDate}</Text>
-                                    </View>
-                                </View>
-                            </TouchableOpacity>
-                        </Animated.View>
-                    );
-                })}
+                                </TouchableOpacity>
+                            </Animated.View>
+                        );
+                    })
+                )}
 
-                {/* Footer Text */}
-                <Animated.Text style={[styles.footerText, { opacity: fadeAnim }]}>
-                    Showing 1 to 2 of 2 contracts
-                </Animated.Text>
+                <PaginationBar
+                    page={page}
+                    lastPage={lastPage}
+                    totalCount={totalCount}
+                    currentCount={contracts.length}
+                    perPage={PER_PAGE}
+                    loading={loadingPage}
+                    onPageChange={handlePageChange}
+                    itemLabel={totalCount === 1 ? 'contract' : 'contracts'}
+                />
             </ScrollView>
+
+            {/* --- STICKY + ADD AMC BUTTON ABOVE BOTTOM BAR --- */}
+            <TouchableOpacity
+                activeOpacity={0.85}
+                style={styles.fab}
+                onPress={() => navigation.navigate('AmcForm', { mode: 'add' })}
+            >
+                <Ionicons name="add" size={28} color={colors.white} />
+            </TouchableOpacity>
 
         </View>
     );
@@ -368,5 +492,32 @@ const styles = StyleSheet.create({
         color: colors.muted,
         marginTop: 10,
         marginBottom: 20,
+    },
+    retryBtn: {
+        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 12,
+    },
+    retryText: {
+        fontSize: 13,
+        fontFamily: fonts.bold,
+        color: colors.primary,
+    },
+    fab: {
+        position: 'absolute',
+        right: 20,
+        bottom: 18,
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: colors.primary,
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.28,
+        shadowRadius: 10,
+        elevation: 8,
     },
 });

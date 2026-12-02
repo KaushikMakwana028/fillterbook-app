@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -6,26 +6,57 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
+    ActivityIndicator,
+    RefreshControl,
+    Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { useAuth } from '../context/AuthContext';
+import { deleteAmc, fetchAmcDetails } from '../services/amcService';
+
+const formatAmcDate = (dateStr) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return String(dateStr);
+    return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const formatRupees = (amount) => {
+    const num = Number(amount || 0);
+    return `₹${num.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+};
+
+const diffDays = (startStr, endStr) => {
+    if (!startStr || !endStr) return 0;
+    const s = new Date(startStr).getTime();
+    const e = new Date(endStr).getTime();
+    if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 0;
+    return Math.floor((e - s) / 86400000);
+};
 
 export default function AmcDetailsScreen({ route, navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
 
-    // Fallback data if route.params is empty
-    const amc = route?.params?.amc || {
-        customer: 'Customer 2',
-        product: 'Test',
-        startDate: '30 Sep 2026',
-        endDate: '30 Sep 2027',
-        value: '₹0.00',
-        status: 'Active',
-    };
+    const routeAmc = route?.params?.amc || null;
+    const amcId = Number(route?.params?.amcId || routeAmc?.id || routeAmc?.amc_id || 0);
+
+    const [amc, setAmc] = useState(routeAmc || {});
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
@@ -37,10 +68,85 @@ export default function AmcDetailsScreen({ route, navigation }) {
         ]).start();
     }, []);
 
+    const loadDetails = useCallback(async (isRefresh = false) => {
+        if (!amcId) {
+            setLoading(false);
+            return;
+        }
+        if (isRefresh) setRefreshing(true);
+        else if (!routeAmc) setLoading(true);
+
+        try {
+            const res = await fetchAmcDetails(amcId);
+            if (res?.data) {
+                setAmc(res.data);
+            }
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            Alert.alert('Error', err?.message || 'Unable to load AMC details.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [amcId, clearSession, routeAmc]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadDetails(false);
+        }, [loadDetails])
+    );
+
     const getInitials = (name) => {
-        const parts = name.trim().split(' ');
+        const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
         if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
-        return name.substring(0, 2).toUpperCase();
+        return (parts[0] || 'C').substring(0, 2).toUpperCase();
+    };
+
+    const customerName = amc?.customer_name || amc?.customer || 'Customer';
+    const customerMobile = amc?.customer_mobile || amc?.phone || '-';
+    const customerAddress = amc?.customer_address || '-';
+    const productName = amc?.product_name || amc?.product || '-';
+    const productModel = amc?.product_modal || '-';
+    const startDateLabel = formatAmcDate(amc?.start_date || amc?.startDate);
+    const endDateLabel = formatAmcDate(amc?.end_date || amc?.endDate);
+    const amountLabel = formatRupees(amc?.amc_amount ?? amc?.value ?? 0);
+    const statusLabel = amc?.status_label || (Number(amc?.status) === 1 ? 'Active' : 'Expired');
+    const isActive = statusLabel.toLowerCase() === 'active';
+    const statusColor = isActive ? '#059669' : '#DC2626';
+    const statusBg = isActive ? '#D1FAE5' : '#FEE2E2';
+    const statusDot = isActive ? '#059669' : '#EF4444';
+
+    const totalDays = amc?.total_days ?? diffDays(amc?.start_date, amc?.end_date);
+    const daysRemaining = amc?.days_left ?? Math.max(0, diffDays(new Date().toISOString().slice(0, 10), amc?.end_date));
+
+    const handleDelete = () => {
+        if (!amcId) return;
+        Alert.alert(
+            'Delete AMC Contract',
+            `Are you sure you want to delete AMC Contract #${amcId}?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            await deleteAmc(amcId);
+                            navigation.goBack();
+                        } catch (err) {
+                            if (err?.status === 401) {
+                                await clearSession();
+                                return;
+                            }
+                            Alert.alert('Delete Failed', err?.message || 'Unable to delete AMC contract.');
+                        }
+                    },
+                },
+            ]
+        );
     };
 
     return (
@@ -62,21 +168,24 @@ export default function AmcDetailsScreen({ route, navigation }) {
 
                     <View style={styles.titleRow}>
                         <View style={styles.avatarWrap}>
-                            <Text style={styles.avatarText}>{getInitials(amc.customer)}</Text>
+                            <Text style={styles.avatarText}>{getInitials(customerName)}</Text>
                         </View>
-                        <View>
-                            <Text style={styles.headerTitle}>AMC Contract #2</Text>
-                            <Text style={styles.headerSub}>{amc.customer} • {amc.product}</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.headerTitle}>AMC Contract #{amcId || '-'}</Text>
+                            <Text style={styles.headerSub}>{customerName} • {productName}</Text>
                         </View>
                     </View>
 
                     {/* Action Buttons */}
                     <View style={styles.actionRow}>
-                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnEdit]}>
+                        <TouchableOpacity
+                            style={[styles.actionBtn, styles.actionBtnEdit]}
+                            onPress={() => navigation.navigate('AmcForm', { mode: 'edit', amc })}
+                        >
                             <Ionicons name="pencil-outline" size={14} color="#3B82F6" />
                             <Text style={[styles.actionBtnText, { color: '#3B82F6' }]}>Edit Contract</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnDelete]}>
+                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnDelete]} onPress={handleDelete}>
                             <Ionicons name="trash-outline" size={14} color="#EF4444" />
                             <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Delete</Text>
                         </TouchableOpacity>
@@ -87,112 +196,122 @@ export default function AmcDetailsScreen({ route, navigation }) {
             <ScrollView
                 contentContainerStyle={{ paddingBottom: 40 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadDetails(true)}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {/* --- SUMMARY CARDS (Horizontal) --- */}
-                <Animated.View style={[styles.summaryWrapper, { opacity: fadeAnim }]}>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
-                        <View style={styles.summaryCard}>
-                            <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
-                                <Ionicons name="wallet-outline" size={20} color="#0284C7" />
-                            </View>
-                            <View>
-                                <Text style={styles.summaryLabel}>Contract Amount</Text>
-                                <Text style={styles.summaryValue}>{amc.value}</Text>
-                            </View>
-                        </View>
-                        <View style={styles.summaryCard}>
-                            <View style={[styles.summaryIconWrap, { backgroundColor: '#D1FAE5' }]}>
-                                <Ionicons name="shield-checkmark-outline" size={20} color="#059669" />
-                            </View>
-                            <View>
-                                <Text style={styles.summaryLabel}>Contract Status</Text>
-                                <View style={styles.badgeGreen}>
-                                    <View style={styles.badgeDotGreen} />
-                                    <Text style={styles.badgeTextGreen}>{amc.status}</Text>
+                {loading && !amc?.customer_name && !amc?.customer ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : (
+                    <>
+                        {/* --- SUMMARY CARDS (Horizontal) --- */}
+                        <Animated.View style={[styles.summaryWrapper, { opacity: fadeAnim }]}>
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
+                                <View style={styles.summaryCard}>
+                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                        <Ionicons name="wallet-outline" size={20} color="#0284C7" />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.summaryLabel}>Contract Amount</Text>
+                                        <Text style={styles.summaryValue}>{amountLabel}</Text>
+                                    </View>
                                 </View>
-                            </View>
-                        </View>
-                        <View style={styles.summaryCard}>
-                            <View style={[styles.summaryIconWrap, { backgroundColor: '#FEF3C7' }]}>
-                                <Ionicons name="calendar-outline" size={20} color="#D97706" />
-                            </View>
-                            <View>
-                                <Text style={styles.summaryLabel}>Total Duration</Text>
-                                <Text style={styles.summaryValue}>365 Days</Text>
-                            </View>
-                        </View>
-                        <View style={styles.summaryCard}>
-                            <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
-                                <Ionicons name="hourglass-outline" size={20} color="#0284C7" />
-                            </View>
-                            <View>
-                                <Text style={styles.summaryLabel}>Days Remaining</Text>
-                                <Text style={styles.summaryValue}>303 Days</Text>
-                            </View>
-                        </View>
-                    </ScrollView>
-                </Animated.View>
+                                <View style={styles.summaryCard}>
+                                    <View style={[styles.summaryIconWrap, { backgroundColor: statusBg }]}>
+                                        <Ionicons name="shield-checkmark-outline" size={20} color={statusColor} />
+                                    </View>
+                                    <View>
+                                        <Text style={styles.summaryLabel}>Contract Status</Text>
+                                        <View style={[styles.badgeGreen, { backgroundColor: statusBg }]}>
+                                            <View style={[styles.badgeDotGreen, { backgroundColor: statusDot }]} />
+                                            <Text style={[styles.badgeTextGreen, { color: statusColor }]}>{statusLabel}</Text>
+                                        </View>
+                                    </View>
+                                </View>
+                                <View style={styles.summaryCard}>
+                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#FEF3C7' }]}>
+                                        <Ionicons name="calendar-outline" size={20} color="#D97706" />
+                                    </View>
+                                    <View>
+                                        <Text style={styles.summaryLabel}>Total Duration</Text>
+                                        <Text style={styles.summaryValue}>{totalDays} Days</Text>
+                                    </View>
+                                </View>
+                                <View style={styles.summaryCard}>
+                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                        <Ionicons name="hourglass-outline" size={20} color="#0284C7" />
+                                    </View>
+                                    <View>
+                                        <Text style={styles.summaryLabel}>Days Remaining</Text>
+                                        <Text style={styles.summaryValue}>{daysRemaining} Days</Text>
+                                    </View>
+                                </View>
+                            </ScrollView>
+                        </Animated.View>
 
-                {/* --- CUSTOMER INFORMATION --- */}
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.cardHeader}>
-                        <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
-                            <Ionicons name="person-outline" size={16} color="#0284C7" />
-                        </View>
-                        <Text style={styles.cardTitle}>Customer Information</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Customer Name</Text>
-                        <Text style={styles.listValue}>{amc.customer}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Mobile Number</Text>
-                        <Text style={styles.listValue}>-</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Address</Text>
-                        <Text style={styles.listValue}>-</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Area</Text>
-                        <Text style={styles.listValue}>-</Text>
-                    </View>
-                </Animated.View>
+                        {/* --- CUSTOMER INFORMATION --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                    <Ionicons name="person-outline" size={16} color="#0284C7" />
+                                </View>
+                                <Text style={styles.cardTitle}>Customer Information</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Customer Name</Text>
+                                <Text style={styles.listValue}>{customerName}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Mobile Number</Text>
+                                <Text style={styles.listValue}>{customerMobile}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Address</Text>
+                                <Text style={styles.listValue}>{customerAddress}</Text>
+                            </View>
+                        </Animated.View>
 
-                {/* --- CONTRACT & PRODUCT DETAILS --- */}
-                <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-                    <View style={styles.cardHeader}>
-                        <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
-                            <Ionicons name="document-text-outline" size={16} color="#0284C7" />
-                        </View>
-                        <Text style={styles.cardTitle}>Contract & Product Details</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Product Name</Text>
-                        <Text style={styles.listValue}>{amc.product}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Model</Text>
-                        <Text style={styles.listValue}>500</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Serial Number</Text>
-                        <Text style={styles.listValue}>-</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>Start Date</Text>
-                        <Text style={styles.listValue}>{amc.startDate}</Text>
-                    </View>
-                    <View style={styles.listRow}>
-                        <Text style={styles.listLabel}>End Date</Text>
-                        <Text style={styles.listValue}>{amc.endDate}</Text>
-                    </View>
-                    <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
-                        <Text style={styles.listLabel}>Total Amount</Text>
-                        <Text style={[styles.listValue, { color: '#3B82F6' }]}>{amc.value}</Text>
-                    </View>
-                </Animated.View>
-
+                        {/* --- CONTRACT & PRODUCT DETAILS --- */}
+                        <Animated.View style={[styles.card, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={styles.cardHeader}>
+                                <View style={[styles.iconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                    <Ionicons name="document-text-outline" size={16} color="#0284C7" />
+                                </View>
+                                <Text style={styles.cardTitle}>Contract & Product Details</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Product Name</Text>
+                                <Text style={styles.listValue}>{productName}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Model</Text>
+                                <Text style={styles.listValue}>{productModel}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Start Date</Text>
+                                <Text style={styles.listValue}>{startDateLabel}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>End Date</Text>
+                                <Text style={styles.listValue}>{endDateLabel}</Text>
+                            </View>
+                            <View style={styles.listRow}>
+                                <Text style={styles.listLabel}>Total Amount</Text>
+                                <Text style={[styles.listValue, { color: '#3B82F6' }]}>{amountLabel}</Text>
+                            </View>
+                            <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                                <Text style={styles.listLabel}>Special Notes</Text>
+                                <Text style={styles.listValue}>{amc?.special_notes || '-'}</Text>
+                            </View>
+                        </Animated.View>
+                    </>
+                )}
             </ScrollView>
         </View>
     );

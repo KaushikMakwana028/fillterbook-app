@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -7,51 +7,122 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
+    ActivityIndicator,
+    RefreshControl,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
-
-const CUSTOMERS = [
-    { id: '1', name: 'Dinesh giri', phone: '9730909972', address: 'Xyx', orders: 2 },
-    { id: '2', name: 'Aquaguard', phone: '0000000000', address: 'ganeshwadi nandurkhI road shirdi', orders: 1 },
-    { id: '3', name: 'tejas', phone: '8070030700', address: 'shirdi', orders: 1 },
-    { id: '4', name: 'Test', phone: '8128977777', address: 'Gujarat', orders: 1 },
-    { id: '5', name: 'Makwana Kaushik', phone: '9099780463', address: 'Nobal Nagar', orders: 1 },
-    { id: '6', name: 'Customer 2', phone: '8160348894', address: 'Bapunagar', orders: 2 },
-    { id: '7', name: 'Customer 1', phone: '8128966111', address: 'Ahmedabad', orders: 3 },
-];
+import { useAuth } from '../context/AuthContext';
+import { fetchCustomers } from '../services/customerService';
+import PaginationBar from '../components/PaginationBar';
 
 const AVATAR_COLORS = ['#EC4899', '#8B5CF6', '#10B981', '#3B82F6', '#F59E0B', '#EF4444', '#14B8A6'];
+const PER_PAGE = 10;
 
 export default function CustomersScreen({ navigation }) {
     const insets = useSafeAreaInsets();
+    const { clearSession } = useAuth();
+
+    const [customers, setCustomers] = useState([]);
+    const [totalCount, setTotalCount] = useState(0);
+    const [page, setPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
+    const [search, setSearch] = useState('');
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadingPage, setLoadingPage] = useState(false);
+    const [error, setError] = useState('');
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
-    const itemAnims = useRef(CUSTOMERS.map(() => new Animated.Value(0))).current;
+    const searchTimer = useRef(null);
+    const scrollRef = useRef(null);
+    const stateRef = useRef({ search: '', page: 1, hasItems: false });
+    stateRef.current = { search, page, hasItems: customers.length > 0 };
 
     useEffect(() => {
         Animated.parallel([
             Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
             Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         ]).start();
+    }, []);
 
-        Animated.stagger(
-            50,
-            itemAnims.map((anim) =>
-                Animated.spring(anim, { toValue: 1, friction: 6, tension: 50, useNativeDriver: true })
-            )
-        ).start();
+    const loadCustomers = useCallback(async ({
+        searchText = stateRef.current.search,
+        targetPage = stateRef.current.page,
+        isRefresh = false,
+        isPageSwitch = false,
+    } = {}) => {
+        if (isRefresh) {
+            setRefreshing(true);
+        } else if (isPageSwitch) {
+            setLoadingPage(true);
+        } else if (!stateRef.current.hasItems) {
+            setLoading(true);
+        }
+        setError('');
+
+        try {
+            const res = await fetchCustomers({
+                search: searchText,
+                page: targetPage,
+                per_page: PER_PAGE,
+            });
+            const list = Array.isArray(res?.data) ? res.data : [];
+            const meta = res?.meta || {};
+            const total = Number(res?.total ?? meta.total ?? list.length);
+
+            setCustomers(list);
+            setTotalCount(total);
+            setPage(Number(meta.page ?? targetPage));
+            setLastPage(Number(meta.last_page ?? 1));
+        } catch (err) {
+            if (err?.status === 401) {
+                await clearSession();
+                return;
+            }
+            setError(err?.message || 'Unable to load customers.');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+            setLoadingPage(false);
+        }
+    }, [clearSession]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadCustomers();
+        }, [loadCustomers])
+    );
+
+    const handleSearchChange = (text) => {
+        setSearch(text);
+        if (searchTimer.current) clearTimeout(searchTimer.current);
+        searchTimer.current = setTimeout(() => {
+            loadCustomers({ searchText: text, targetPage: 1 });
+        }, 350);
+    };
+
+    const handlePageChange = (targetPage) => {
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+        loadCustomers({ searchText: search, targetPage, isPageSwitch: true });
+    };
+
+    useEffect(() => {
+        return () => {
+            if (searchTimer.current) clearTimeout(searchTimer.current);
+        };
     }, []);
 
     const getInitials = (name) => {
-        const parts = name.trim().split(' ');
+        const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
         if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
-        return name.substring(0, 2).toUpperCase();
+        return (parts[0] || 'C').substring(0, 2).toUpperCase();
     };
 
     return (
@@ -67,9 +138,16 @@ export default function CustomersScreen({ navigation }) {
                     style={[styles.header, { paddingTop: insets.top + 20 }]}
                 >
                     <View style={styles.headerTopRow}>
-                        <View>
-                            <Text style={styles.headerTitle}>{CUSTOMERS.length} customers</Text>
-                            <Text style={styles.headerSub}>Everyone in your customer directory</Text>
+                        <View style={styles.headerLeft}>
+                            <TouchableOpacity style={styles.backIconBtn} onPress={() => navigation.goBack()}>
+                                <Ionicons name="arrow-back" size={20} color={colors.white} />
+                            </TouchableOpacity>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.headerTitle}>
+                                    {totalCount} {totalCount === 1 ? 'customer' : 'customers'}
+                                </Text>
+                                <Text style={styles.headerSub}>Everyone in your customer directory</Text>
+                            </View>
                         </View>
                     </View>
                 </LinearGradient>
@@ -83,73 +161,116 @@ export default function CustomersScreen({ navigation }) {
                         style={styles.searchInput}
                         placeholder="Find a customer by name, mobile..."
                         placeholderTextColor="#9FB0C5"
+                        value={search}
+                        onChangeText={handleSearchChange}
+                        returnKeyType="search"
                     />
+                    {search ? (
+                        <TouchableOpacity onPress={() => handleSearchChange('')}>
+                            <Ionicons name="close-circle" size={18} color={colors.muted} />
+                        </TouchableOpacity>
+                    ) : null}
                 </View>
             </Animated.View>
 
             {/* --- CUSTOMER LIST --- */}
             <ScrollView
+                ref={scrollRef}
                 contentContainerStyle={{ paddingBottom: 40, paddingTop: 8 }}
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadCustomers({ searchText: search, targetPage: page, isRefresh: true })}
+                        tintColor={colors.primary}
+                    />
+                }
             >
-                {CUSTOMERS.map((item, index) => {
-                    const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
-
-                    return (
-                        <Animated.View
-                            key={item.id}
-                            style={[
-                                styles.card,
-                                {
-                                    opacity: itemAnims[index],
-                                    transform: [
-                                        {
-                                            translateY: itemAnims[index].interpolate({
-                                                inputRange: [0, 1],
-                                                outputRange: [20, 0],
-                                            }),
-                                        },
-                                    ],
-                                },
-                            ]}
+                {loading && customers.length === 0 ? (
+                    <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                    </View>
+                ) : error && customers.length === 0 ? (
+                    <View style={{ paddingVertical: 32, paddingHorizontal: 24, alignItems: 'center' }}>
+                        <Text style={[styles.footerText, { color: colors.error, marginBottom: 12 }]}>{error}</Text>
+                        <TouchableOpacity
+                            style={[styles.orderBadge, { paddingHorizontal: 14, paddingVertical: 8 }]}
+                            onPress={() => loadCustomers({ searchText: search, targetPage: 1, append: false })}
                         >
-                            <TouchableOpacity
-                                activeOpacity={0.7}
-                                // Navigate to details screen
-                                onPress={() => navigation.navigate('CustomerDetails', { customer: item })}
+                            <Text style={styles.orderText}>Retry</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : customers.length === 0 ? (
+                    <Text style={styles.footerText}>No customers found</Text>
+                ) : (
+                    customers.map((item, index) => {
+                        const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
+                        const ordersCount = Number(item.total_orders ?? item.orders ?? 0);
+                        const phone = item.mobile || item.phone || '-';
+                        const address = item.address || item.customer_area || '-';
+
+                        return (
+                            <Animated.View
+                                key={item.id ?? index}
+                                style={[
+                                    styles.card,
+                                    { opacity: fadeAnim },
+                                ]}
                             >
-                                <View style={styles.cardHeader}>
-                                    <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
-                                        <Text style={styles.avatarText}>{getInitials(item.name)}</Text>
-                                    </View>
-                                    <View style={styles.nameWrap}>
-                                        <Text style={styles.customerName}>{item.name}</Text>
+                                <TouchableOpacity
+                                    activeOpacity={0.7}
+                                    onPress={() => navigation.navigate('CustomerDetails', { customer: item, customerId: item.id })}
+                                >
+                                    <View style={styles.cardHeader}>
+                                        <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
+                                            <Text style={styles.avatarText}>{getInitials(item.name)}</Text>
+                                        </View>
+                                        <View style={styles.nameWrap}>
+                                            <Text style={styles.customerName} numberOfLines={1}>
+                                                {item.name || 'Customer'}
+                                            </Text>
+                                            {item.id ? (
+                                                <Text style={styles.customerCode}>
+                                                    CUS-{String(item.id).padStart(5, '0')}
+                                                </Text>
+                                            ) : null}
+                                        </View>
                                         <View style={styles.orderBadge}>
                                             <View style={styles.orderDot} />
-                                            <Text style={styles.orderText}>{item.orders} {item.orders === 1 ? 'order' : 'orders'}</Text>
+                                            <Text style={styles.orderText}>
+                                                {ordersCount} {ordersCount === 1 ? 'order' : 'orders'}
+                                            </Text>
                                         </View>
                                     </View>
-                                </View>
 
-                                <View style={styles.divider} />
+                                    <View style={styles.divider} />
 
-                                <View style={styles.detailsRow}>
-                                    <Ionicons name="call-outline" size={16} color={colors.primary} />
-                                    <Text style={styles.detailText}>{item.phone}</Text>
-                                </View>
-                                <View style={styles.detailsRow}>
-                                    <Ionicons name="location-outline" size={16} color={colors.primary} />
-                                    <Text style={styles.detailText} numberOfLines={1}>{item.address}</Text>
-                                </View>
-                            </TouchableOpacity>
-                        </Animated.View>
-                    );
-                })}
+                                    <View style={styles.detailsSection}>
+                                        <View style={styles.detailsRow}>
+                                            <Ionicons name="call-outline" size={16} color={colors.primary} />
+                                            <Text style={styles.detailText}>{phone}</Text>
+                                        </View>
+                                        <View style={styles.detailsRow}>
+                                            <Ionicons name="location-outline" size={16} color={colors.primary} />
+                                            <Text style={styles.detailText} numberOfLines={2}>{address}</Text>
+                                        </View>
+                                    </View>
+                                </TouchableOpacity>
+                            </Animated.View>
+                        );
+                    })
+                )}
 
-                {/* Footer Text */}
-                <Animated.Text style={[styles.footerText, { opacity: fadeAnim }]}>
-                    Showing 1 to {CUSTOMERS.length} of {CUSTOMERS.length} customers
-                </Animated.Text>
+                <PaginationBar
+                    page={page}
+                    lastPage={lastPage}
+                    totalCount={totalCount}
+                    currentCount={customers.length}
+                    perPage={PER_PAGE}
+                    loading={loadingPage}
+                    onPageChange={handlePageChange}
+                    itemLabel={totalCount === 1 ? 'customer' : 'customers'}
+                />
             </ScrollView>
 
         </View>
@@ -167,8 +288,17 @@ const styles = StyleSheet.create({
         borderBottomRightRadius: 32,
     },
     headerTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    headerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
+    backIconBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     headerTitle: { color: colors.white, fontSize: 24, fontFamily: fonts.extraBold },
-    headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 6, fontSize: 13, fontFamily: fonts.medium },
+    headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 4, fontSize: 13, fontFamily: fonts.medium },
 
     // Search Section
     searchSection: {
@@ -213,19 +343,18 @@ const styles = StyleSheet.create({
         marginRight: 14,
     },
     avatarText: { color: colors.white, fontSize: 16, fontFamily: fonts.bold },
-    nameWrap: { flex: 1 },
+    nameWrap: { flex: 1, marginRight: 10 },
     customerName: { fontSize: 16, fontFamily: fonts.bold, color: colors.text },
+    customerCode: { fontSize: 12, fontFamily: fonts.medium, color: colors.muted, marginTop: 2 },
 
     // Order Badge
     orderBadge: {
         flexDirection: 'row',
         alignItems: 'center',
         backgroundColor: 'rgba(59, 130, 246, 0.1)',
-        paddingHorizontal: 8,
-        paddingVertical: 4,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
         borderRadius: 12,
-        alignSelf: 'flex-start',
-        marginTop: 6,
     },
     orderDot: {
         width: 6,
@@ -243,13 +372,16 @@ const styles = StyleSheet.create({
         marginHorizontal: 16,
         opacity: 0.5,
     },
+    detailsSection: {
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: 14,
+        gap: 8,
+    },
     detailsRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingVertical: 6,
     },
-    detailsRowLast: { marginBottom: 16 },
     detailText: {
         fontSize: 13,
         fontFamily: fonts.medium,
