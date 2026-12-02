@@ -1,0 +1,223 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+    View,
+    Text,
+    TextInput,
+    ScrollView,
+    TouchableOpacity,
+    StyleSheet,
+    Animated,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors } from '../theme/colors';
+import { fonts } from '../theme/typography';
+
+const ORDERS = [
+    { id: 'ORD-00011', customer: 'Dinesh giri', phone: '9730909972', product: 'Merlin', date: '27 Oct 2026', price: '₹0.00', payment: 'Cash' },
+    { id: 'ORD-00010', customer: 'Dinesh giri', phone: '9730909972', product: 'We care', date: '22 Oct 2026', price: '₹0.00', payment: 'Cash' },
+    { id: 'ORD-00009', customer: 'Aquaguard', phone: '0000000000', product: 'aquagraurd', date: '30 Sep 2026', price: '₹12,000.00', payment: 'Cash' },
+    { id: 'ORD-00008', customer: 'tejas', phone: '8070030700', product: 'Aquaguard', date: '01 Jan 2026', price: '₹12,000.00', payment: 'Cash' },
+    { id: 'ORD-00007', customer: 'Test', phone: '8128977777', product: 'Aqua guard01', date: '30 Sep 2026', price: '₹6,000.00', payment: 'Cash' },
+];
+
+const AVATAR_COLORS = ['#EC4899', '#8B5CF6', '#10B981', '#3B82F6', '#F59E0B'];
+
+export default function OrdersScreen({ navigation }) {
+    const insets = useSafeAreaInsets();
+    const [search, setSearch] = useState('');
+
+    const fadeAnim = useRef(new Animated.Value(0)).current;
+    const slideAnim = useRef(new Animated.Value(20)).current;
+    const itemAnims = useRef(ORDERS.map(() => new Animated.Value(0))).current;
+
+    useEffect(() => {
+        Animated.parallel([
+            Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
+            Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
+        ]).start();
+
+        Animated.stagger(
+            50,
+            itemAnims.map((anim) =>
+                Animated.spring(anim, { toValue: 1, friction: 6, tension: 50, useNativeDriver: true })
+            )
+        ).start();
+    }, []);
+
+    const getInitials = (name) => {
+        const parts = name.trim().split(' ');
+        if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return name.substring(0, 2).toUpperCase();
+    };
+
+    return (
+        <View style={styles.container}>
+            <StatusBar style="light" />
+
+            {/* --- TOP HEADER --- */}
+            <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
+                <LinearGradient
+                    colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[styles.header, { paddingTop: insets.top + 20 }]}
+                >
+                    <View style={styles.headerTopRow}>
+                        <View>
+                            <Text style={styles.headerTitle}>11 orders</Text>
+                            <Text style={styles.headerSub}>Manage and view all customer orders</Text>
+                        </View>
+                    </View>
+                </LinearGradient>
+            </Animated.View>
+
+            {/* --- SEARCH BAR ONLY --- */}
+            <Animated.View style={[styles.searchSection, { opacity: fadeAnim }]}>
+                <View style={styles.searchBox}>
+                    <Ionicons name="search-outline" size={20} color={colors.muted} style={{ marginRight: 8 }} />
+                    <TextInput
+                        style={styles.searchInput}
+                        placeholder="Search order ID, customer, product..."
+                        placeholderTextColor="#9FB0C5"
+                        value={search}
+                        onChangeText={setSearch}
+                    />
+                </View>
+            </Animated.View>
+
+            {/* --- ORDER LIST --- */}
+            <ScrollView
+                contentContainerStyle={{ paddingBottom: 40, paddingTop: 8 }}
+                showsVerticalScrollIndicator={false}
+            >
+                {ORDERS.map((item, index) => {
+                    const avatarColor = AVATAR_COLORS[index % AVATAR_COLORS.length];
+
+                    return (
+                        <Animated.View
+                            key={item.id}
+                            style={[
+                                styles.card,
+                                {
+                                    opacity: itemAnims[index],
+                                    transform: [
+                                        {
+                                            translateY: itemAnims[index].interpolate({
+                                                inputRange: [0, 1],
+                                                outputRange: [20, 0],
+                                            }),
+                                        },
+                                    ],
+                                },
+                            ]}
+                        >
+                            <TouchableOpacity
+                                activeOpacity={0.7}
+                                // Navigate to Order Details
+                                onPress={() => navigation.navigate('OrderDetails', { order: item })}
+                            >
+                                <View style={styles.cardHeader}>
+                                    <Text style={styles.orderId}>{item.id}</Text>
+                                    <View style={styles.paymentBadge}>
+                                        <View style={styles.paymentDot} />
+                                        <Text style={styles.paymentText}>{item.payment}</Text>
+                                    </View>
+                                </View>
+
+                                <View style={styles.divider} />
+
+                                <View style={styles.customerRow}>
+                                    <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
+                                        <Text style={styles.avatarText}>{getInitials(item.customer)}</Text>
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.customerName}>{item.customer}</Text>
+                                        <Text style={styles.customerPhone}>{item.phone}</Text>
+                                    </View>
+                                    <Text style={styles.price}>{item.price}</Text>
+                                </View>
+
+                                <View style={styles.detailsBox}>
+                                    <View style={styles.detailRow}>
+                                        <Ionicons name="cube-outline" size={16} color={colors.primary} />
+                                        <Text style={styles.detailText}>{item.product}</Text>
+                                    </View>
+                                    <View style={styles.detailRow}>
+                                        <Ionicons name="calendar-outline" size={16} color={colors.primary} />
+                                        <Text style={styles.detailText}>{item.date}</Text>
+                                    </View>
+                                </View>
+                            </TouchableOpacity>
+                        </Animated.View>
+                    );
+                })}
+
+                <Animated.Text style={[styles.footerText, { opacity: fadeAnim }]}>
+                    Showing 1 to 5 of 11 orders
+                </Animated.Text>
+            </ScrollView>
+
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+
+    // Header
+    header: {
+        paddingHorizontal: 20,
+        paddingBottom: 50,
+        borderBottomLeftRadius: 32,
+        borderBottomRightRadius: 32,
+    },
+    headerTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    headerTitle: { color: colors.white, fontSize: 24, fontFamily: fonts.extraBold },
+    headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 6, fontSize: 13, fontFamily: fonts.medium },
+
+    // Search Section
+    searchSection: {
+        paddingHorizontal: 20,
+        marginTop: -26,
+        marginBottom: 16,
+    },
+    searchBox: {
+        flexDirection: 'row', alignItems: 'center', backgroundColor: colors.white,
+        height: 52, borderRadius: 14, paddingHorizontal: 16,
+        shadowColor: colors.primaryDark, shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.1, shadowRadius: 10, elevation: 6,
+    },
+    searchInput: { flex: 1, fontSize: 14, fontFamily: fonts.medium, color: colors.text, height: '100%' },
+
+    // Cards
+    card: {
+        backgroundColor: colors.white, borderRadius: 16, marginHorizontal: 20, marginBottom: 12,
+        shadowColor: colors.primaryDark, shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04, shadowRadius: 8, elevation: 2,
+        borderWidth: 1, borderColor: 'rgba(0,0,0,0.03)',
+    },
+    cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, paddingBottom: 12 },
+    orderId: { fontSize: 13, fontFamily: fonts.bold, color: '#3B82F6' },
+    paymentBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(16, 185, 129, 0.1)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
+    paymentDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981', marginRight: 6 },
+    paymentText: { fontSize: 11, fontFamily: fonts.bold, color: '#10B981' },
+
+    divider: { height: 1, backgroundColor: colors.border, marginHorizontal: 16, opacity: 0.5 },
+
+    customerRow: { flexDirection: 'row', alignItems: 'center', padding: 16, paddingTop: 12, paddingBottom: 12 },
+    avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+    avatarText: { color: colors.white, fontSize: 14, fontFamily: fonts.bold },
+    customerName: { fontSize: 15, fontFamily: fonts.bold, color: colors.text },
+    customerPhone: { fontSize: 12, fontFamily: fonts.medium, color: colors.muted, marginTop: 2 },
+    price: { fontSize: 16, fontFamily: fonts.extraBold, color: colors.text },
+
+    detailsBox: { flexDirection: 'row', backgroundColor: colors.background, padding: 12, borderBottomLeftRadius: 16, borderBottomRightRadius: 16 },
+    detailRow: { flexDirection: 'row', alignItems: 'center', flex: 1 },
+    detailText: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.text, marginLeft: 6 },
+
+    // Footer
+    footerText: { textAlign: 'center', fontSize: 12, fontFamily: fonts.medium, color: colors.muted, marginTop: 10, marginBottom: 20 },
+});

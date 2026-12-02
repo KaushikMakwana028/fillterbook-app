@@ -1,0 +1,226 @@
+import React, { useEffect, useRef } from 'react';
+import {
+    View,
+    Text,
+    TouchableOpacity,
+    StyleSheet,
+    Animated,
+    ScrollView,
+    Alert
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors } from '../theme/colors';
+import { fonts } from '../theme/typography';
+
+const USER = {
+    name: 'Sahil',
+    email: 'sahil@filterbook.com',
+    phone: '+91 98765 43210',
+};
+
+export default function ProfileScreen({ navigation }) {
+    const insets = useSafeAreaInsets();
+
+    const avatarScale = useRef(new Animated.Value(0)).current;
+    const cardSlide = useRef(new Animated.Value(50)).current;
+    const cardFade = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        Animated.parallel([
+            Animated.spring(avatarScale, { toValue: 1, friction: 5, tension: 60, useNativeDriver: true }),
+            Animated.spring(cardSlide, { toValue: 0, friction: 8, tension: 40, useNativeDriver: true }),
+            Animated.timing(cardFade, { toValue: 1, duration: 500, useNativeDriver: true }),
+        ]).start();
+    }, []);
+
+    const handleLogout = () => {
+        // go back to the auth stack
+        navigation.getParent()?.reset({ index: 0, routes: [{ name: 'Login' }] });
+    };
+
+    const handleDeleteAccount = () => {
+        Alert.alert(
+            "Delete Account",
+            "Are you sure you want to permanently delete your account? This action cannot be undone.",
+            [
+                { text: "Cancel", style: "cancel" },
+                {
+                    text: "Delete", style: "destructive", onPress: () => {
+                        // Handle API call here, then logout
+                        handleLogout();
+                    }
+                }
+            ]
+        );
+    };
+
+    // Reusable Row Component
+    const MenuRow = ({ icon, label, value, onPress, isDestructive, isLast }) => (
+        <TouchableOpacity
+            activeOpacity={0.7}
+            style={[styles.menuRow, isLast && { borderBottomWidth: 0 }]}
+            onPress={onPress}
+        >
+            <View style={[styles.menuIconWrap, isDestructive && { backgroundColor: '#FEF2F2' }]}>
+                <Ionicons name={icon} size={20} color={isDestructive ? '#EF4444' : colors.primary} />
+            </View>
+            <View style={styles.menuTextWrap}>
+                <Text style={[styles.menuLabel, isDestructive && { color: '#EF4444' }]}>{label}</Text>
+                {value && <Text style={styles.menuValue}>{value}</Text>}
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={colors.muted} style={{ opacity: 0.5 }} />
+        </TouchableOpacity>
+    );
+
+    return (
+        <View style={styles.container}>
+            <StatusBar style="light" />
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
+                {/* --- HEADER --- */}
+                <LinearGradient
+                    colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[styles.top, { paddingTop: insets.top + 30 }]}
+                >
+                    <Animated.View style={[styles.avatar, { transform: [{ scale: avatarScale }] }]}>
+                        <Text style={styles.avatarText}>{USER.name.charAt(0)}</Text>
+                    </Animated.View>
+                    <Text style={styles.name}>{USER.name}</Text>
+                    <Text style={styles.email}>{USER.email}</Text>
+                </LinearGradient>
+
+                {/* --- MENU LIST --- */}
+                <Animated.View
+                    style={[
+                        styles.card,
+                        { opacity: cardFade, transform: [{ translateY: cardSlide }] },
+                    ]}
+                >
+                    <MenuRow
+                        icon="person-outline"
+                        label="Manage Profile"
+                        onPress={() => navigation.navigate('ManageProfile')}
+                    />
+                    <MenuRow
+                        icon="people-outline"
+                        label="Customers"
+                        onPress={() => navigation.navigate('Customers')}
+                    />
+                    <MenuRow
+                        icon="cube-outline"
+                        label="Products"
+                        onPress={() => { }}
+                        isLast
+                    />
+                </Animated.View>
+
+                {/* --- DANGER ZONE --- */}
+                <Animated.View
+                    style={[
+                        styles.card,
+                        { opacity: cardFade, transform: [{ translateY: cardSlide }] },
+                    ]}
+                >
+                    <MenuRow
+                        icon="trash-outline"
+                        label="Delete Account"
+                        onPress={handleDeleteAccount}
+                        isDestructive
+                        isLast
+                    />
+                </Animated.View>
+
+                {/* --- LOGOUT BUTTON --- */}
+                <Animated.View style={{ opacity: cardFade }}>
+                    <TouchableOpacity
+                        activeOpacity={0.8}
+                        style={styles.logoutBtn}
+                        onPress={handleLogout}
+                    >
+                        <Ionicons name="log-out-outline" size={20} color={colors.primary} style={{ marginRight: 8 }} />
+                        <Text style={styles.logoutText}>Log out</Text>
+                    </TouchableOpacity>
+                </Animated.View>
+            </ScrollView>
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+
+    // Header
+    top: {
+        alignItems: 'center',
+        paddingBottom: 60,
+        borderBottomLeftRadius: 32,
+        borderBottomRightRadius: 32,
+    },
+    avatar: {
+        width: 84,
+        height: 84,
+        borderRadius: 42,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderWidth: 2,
+        borderColor: colors.white,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    avatarText: { color: colors.white, fontSize: 34, fontFamily: fonts.extraBold },
+    name: { color: colors.white, fontSize: 22, fontFamily: fonts.extraBold, marginTop: 12 },
+    email: { color: 'rgba(255,255,255,0.8)', fontSize: 13, fontFamily: fonts.medium, marginTop: 4 },
+
+    // Cards
+    card: {
+        backgroundColor: colors.white,
+        marginHorizontal: 20,
+        marginTop: 20,
+        borderRadius: 20,
+        paddingHorizontal: 16,
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 10,
+        elevation: 3,
+    },
+
+    // Menu Row
+    menuRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: 'rgba(0,0,0,0.04)',
+    },
+    menuIconWrap: {
+        width: 40,
+        height: 40,
+        borderRadius: 12,
+        backgroundColor: colors.background,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 14,
+    },
+    menuTextWrap: { flex: 1 },
+    menuLabel: { fontSize: 15, fontFamily: fonts.bold, color: colors.text },
+    menuValue: { fontSize: 12, fontFamily: fonts.medium, color: colors.muted, marginTop: 2 },
+
+    // Logout Button
+    logoutBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: 54,
+        marginHorizontal: 20,
+        marginTop: 24,
+        borderRadius: 16,
+        borderWidth: 1.5,
+        borderColor: colors.primary,
+    },
+    logoutText: { color: colors.primary, fontSize: 16, fontFamily: fonts.bold },
+});

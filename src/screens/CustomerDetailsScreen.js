@@ -1,0 +1,304 @@
+import React, { useEffect, useRef } from 'react';
+import {
+    View,
+    Text,
+    ScrollView,
+    TouchableOpacity,
+    StyleSheet,
+    Animated,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors } from '../theme/colors';
+import { fonts } from '../theme/typography';
+
+// Dummy Data for Orders
+const CUSTOMER_ORDERS = [
+    { id: 'ORD-00011', product: 'Merlin', date: '27 Oct 2026', price: '₹0.00', payment: 'Cash', services: '4 services' },
+    { id: 'ORD-00010', product: 'We care', date: '22 Oct 2026', price: '₹0.00', payment: 'Cash', services: '4 services' },
+];
+
+export default function CustomerDetailsScreen({ route, navigation }) {
+    const insets = useSafeAreaInsets();
+
+    // Fallback data if route.params is empty
+    const customer = route?.params?.customer || {
+        name: 'Dinesh giri',
+        phone: '9730909972',
+        address: 'Xyx',
+        customerId: 'CUS-00007'
+    };
+
+    const fadeAnim = useRef(new Animated.Value(0)).current;
+    const slideAnim = useRef(new Animated.Value(20)).current;
+
+    useEffect(() => {
+        Animated.parallel([
+            Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
+            Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
+        ]).start();
+    }, []);
+
+    const getInitials = (name) => {
+        const parts = name.trim().split(' ');
+        if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return name.substring(0, 2).toUpperCase();
+    };
+
+    return (
+        <View style={styles.container}>
+            <StatusBar style="light" />
+
+            {/* --- TOP HEADER --- */}
+            <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
+                <LinearGradient
+                    colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[styles.header, { paddingTop: insets.top + 10 }]}
+                >
+                    <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+                        <Ionicons name="arrow-back" size={20} color={colors.white} />
+                        <Text style={styles.backBtnText}>Back to Customers</Text>
+                    </TouchableOpacity>
+
+                    <View style={styles.titleRow}>
+                        <View style={styles.avatarWrap}>
+                            <Text style={styles.avatarText}>{getInitials(customer.name)}</Text>
+                        </View>
+                        <View>
+                            <Text style={styles.headerTitle}>{customer.name}</Text>
+                            <Text style={styles.headerSub}>{customer.customerId} • Customer Directory</Text>
+                        </View>
+                    </View>
+
+                    {/* Action Buttons */}
+                    <View style={styles.actionRow}>
+                        <TouchableOpacity style={styles.actionBtn}>
+                            <Ionicons name="pencil-outline" size={14} color={colors.text} />
+                            <Text style={styles.actionBtnText}>Edit</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.actionBtn}>
+                            <Ionicons name="logo-whatsapp" size={14} color="#10B981" />
+                            <Text style={[styles.actionBtnText, { color: '#10B981' }]}>WhatsApp</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.actionBtn}>
+                            <Ionicons name="call-outline" size={14} color="#3B82F6" />
+                            <Text style={[styles.actionBtnText, { color: '#3B82F6' }]}>Call</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.actionBtn}>
+                            <Ionicons name="trash-outline" size={14} color="#EF4444" />
+                            <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Delete</Text>
+                        </TouchableOpacity>
+                    </View>
+                </LinearGradient>
+            </Animated.View>
+
+            <ScrollView
+                contentContainerStyle={{ paddingBottom: 40 }}
+                showsVerticalScrollIndicator={false}
+            >
+                {/* --- TOP DETAILS CARDS (Side-by-Side) --- */}
+                <Animated.View style={[styles.gridRow, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+
+                    {/* Customer Details Card */}
+                    <View style={styles.cardHalf}>
+                        <View style={styles.cardHeader}>
+                            <View style={styles.iconWrap}><Ionicons name="person-outline" size={16} color={colors.primary} /></View>
+                            <Text style={styles.cardTitle}>Customer Details</Text>
+                        </View>
+                        <View style={styles.listRow}>
+                            <Text style={styles.listLabel}>Full Name</Text>
+                            <Text style={styles.listValue}>{customer.name}</Text>
+                        </View>
+                        <View style={styles.listRow}>
+                            <Text style={styles.listLabel}>Mobile Number</Text>
+                            <Text style={[styles.listValue, { color: '#3B82F6' }]}>{customer.phone}</Text>
+                        </View>
+                        <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                            <Text style={styles.listLabel}>Address</Text>
+                            <Text style={styles.listValue}>{customer.address}</Text>
+                        </View>
+                    </View>
+
+                    {/* Order Summary Card */}
+                    <View style={styles.cardHalf}>
+                        <View style={styles.cardHeader}>
+                            <View style={styles.iconWrap}><Ionicons name="stats-chart-outline" size={16} color={colors.primary} /></View>
+                            <Text style={styles.cardTitle}>Order Summary</Text>
+                        </View>
+                        <View style={styles.listRow}>
+                            <Text style={styles.listLabel}>Total Orders</Text>
+                            <Text style={styles.listValue}>2</Text>
+                        </View>
+                        <View style={styles.listRow}>
+                            <Text style={styles.listLabel}>Total Spend</Text>
+                            <Text style={styles.listValue}>₹0.00</Text>
+                        </View>
+                        <View style={[styles.listRow, { borderBottomWidth: 0 }]}>
+                            <Text style={styles.listLabel}>Cash vs EMI</Text>
+                            <View style={styles.badgeGreen}>
+                                <View style={styles.badgeDotGreen} />
+                                <Text style={styles.badgeTextGreen}>2 Cash</Text>
+                            </View>
+                        </View>
+                    </View>
+                </Animated.View>
+
+                {/* --- ORDERS LIST --- */}
+                <Animated.View style={[styles.cardFull, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                    <View style={styles.cardHeaderRow}>
+                        <Text style={styles.cardTitle}>Orders by this Customer</Text>
+                        <View style={styles.badgeBlue}>
+                            <Text style={styles.badgeTextBlue}>2 records</Text>
+                        </View>
+                    </View>
+
+                    {CUSTOMER_ORDERS.map((item, index) => (
+                        <View key={index} style={styles.orderRow}>
+                            {/* Order ID & Product */}
+                            <View style={styles.orderTopRow}>
+                                <View>
+                                    <Text style={styles.orderId}>{item.id}</Text>
+                                    <View style={styles.productRow}>
+                                        <Ionicons name="cube-outline" size={14} color={colors.muted} />
+                                        <Text style={styles.productText}>{item.product}</Text>
+                                    </View>
+                                </View>
+                                <View style={styles.qrPlaceholder}>
+                                    <Ionicons name="qr-code-outline" size={24} color={colors.text} />
+                                </View>
+                            </View>
+
+                            {/* Date & Price */}
+                            <View style={styles.orderMidRow}>
+                                <View style={styles.dateRow}>
+                                    <Ionicons name="calendar-outline" size={14} color={colors.muted} />
+                                    <Text style={styles.dateText}>{item.date}</Text>
+                                </View>
+                                <Text style={styles.priceText}>{item.price}</Text>
+                            </View>
+
+                            {/* Badges */}
+                            <View style={styles.badgesRow}>
+                                <View style={styles.badgeGreen}>
+                                    <View style={styles.badgeDotGreen} />
+                                    <Text style={styles.badgeTextGreen}>{item.payment}</Text>
+                                </View>
+                                <View style={styles.badgeGray}>
+                                    <Ionicons name="construct-outline" size={12} color={colors.primaryDark} />
+                                    <Text style={styles.badgeTextGray}>{item.services}</Text>
+                                </View>
+                            </View>
+                        </View>
+                    ))}
+                </Animated.View>
+
+            </ScrollView>
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+
+    // Header
+    header: {
+        paddingHorizontal: 20,
+        paddingBottom: 20,
+        borderBottomLeftRadius: 32,
+        borderBottomRightRadius: 32,
+    },
+    backBtn: {
+        flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
+        marginBottom: 16, paddingVertical: 6, paddingHorizontal: 12,
+        backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 20,
+    },
+    backBtnText: { color: colors.white, fontSize: 13, fontFamily: fonts.semiBold, marginLeft: 6 },
+    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+    avatarWrap: {
+        width: 48, height: 48, borderRadius: 24,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center', justifyContent: 'center', marginRight: 14,
+    },
+    avatarText: { color: colors.white, fontSize: 18, fontFamily: fonts.bold },
+    headerTitle: { color: colors.white, fontSize: 22, fontFamily: fonts.extraBold },
+    headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 4, fontSize: 13, fontFamily: fonts.medium },
+
+    // Actions
+    actionRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+    actionBtn: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+        backgroundColor: colors.white, paddingVertical: 8, paddingHorizontal: 12,
+        borderRadius: 10, flex: 1, minWidth: 80,
+    },
+    actionBtnText: { fontSize: 11, fontFamily: fonts.bold, marginLeft: 4 },
+
+    // Grid Row (Cards side-by-side)
+    gridRow: {
+        flexDirection: 'row',
+        paddingHorizontal: 20,
+        marginTop: 16,
+        gap: 12,
+    },
+    cardHalf: {
+        flex: 1,
+        backgroundColor: colors.white,
+        borderRadius: 16,
+        padding: 14,
+        shadowColor: colors.primaryDark, shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04, shadowRadius: 8, elevation: 2,
+    },
+
+    // Full Width Card (Orders List)
+    cardFull: {
+        backgroundColor: colors.white,
+        borderRadius: 16,
+        marginHorizontal: 20,
+        marginTop: 16,
+        padding: 16,
+        shadowColor: colors.primaryDark, shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04, shadowRadius: 8, elevation: 2,
+    },
+
+    // Card Typography
+    cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+    cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+    iconWrap: { width: 28, height: 28, borderRadius: 8, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+    cardTitle: { fontSize: 14, fontFamily: fonts.bold, color: colors.text },
+
+    listRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.03)' },
+    listLabel: { fontSize: 11, fontFamily: fonts.medium, color: colors.muted },
+    listValue: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.text, textAlign: 'right', maxWidth: '60%' },
+
+    // Order Row Styles
+    orderRow: {
+        borderWidth: 1, borderColor: colors.border, borderRadius: 12,
+        padding: 12, marginBottom: 12,
+    },
+    orderTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 },
+    orderId: { fontSize: 13, fontFamily: fonts.bold, color: '#3B82F6', marginBottom: 4 },
+    productRow: { flexDirection: 'row', alignItems: 'center' },
+    productText: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.text, marginLeft: 6 },
+    qrPlaceholder: { padding: 4, backgroundColor: colors.background, borderRadius: 6 },
+
+    orderMidRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+    dateRow: { flexDirection: 'row', alignItems: 'center' },
+    dateText: { fontSize: 11, fontFamily: fonts.medium, color: colors.muted, marginLeft: 6 },
+    priceText: { fontSize: 13, fontFamily: fonts.extraBold, color: colors.text },
+
+    badgesRow: { flexDirection: 'row', gap: 8 },
+
+    // Badges
+    badgeGreen: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#D1FAE5', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
+    badgeDotGreen: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#059669', marginRight: 6 },
+    badgeTextGreen: { fontSize: 10, fontFamily: fonts.bold, color: '#059669' },
+
+    badgeBlue: { backgroundColor: '#E0F2FE', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
+    badgeTextBlue: { fontSize: 11, fontFamily: fonts.bold, color: '#0284C7' },
+
+    badgeGray: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.background, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
+    badgeTextGray: { fontSize: 10, fontFamily: fonts.bold, color: colors.text, marginLeft: 4 },
+});
