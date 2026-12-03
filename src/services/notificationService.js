@@ -82,9 +82,9 @@ const TYPE_META_MAP = {
         icon: 'warning-outline',
         color: '#F59E0B',
         bg: '#FEF3C7',
-        routeName: null,
-        paramKey: null,
-        actionLabel: null,
+        routeName: 'ComplaintDetails',
+        paramKey: 'complaintId',
+        actionLabel: 'View Complaint Details',
     },
     default: {
         label: 'Alert',

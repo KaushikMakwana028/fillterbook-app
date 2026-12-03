@@ -14,10 +14,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import * as Notifications from 'expo-notifications';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { fetchDashboard } from '../services/homeService';
+import { subscribeToNewNotificationAlerts } from '../services/pushNotificationHelper';
 
 const { width } = Dimensions.get('window');
 const CARD_MARGIN = 10;
@@ -28,10 +30,10 @@ const CARD_WIDTH = (width - 40 - CARD_MARGIN) / 2;
 const CHART_HEIGHT = 160;
 
 const QUICK_ACTIONS = [
-    { id: '1', label: 'Add customer', icon: 'person-add-outline', route: 'Customers' },
-    { id: '2', label: 'New order', icon: 'cart-outline', route: 'Orders' },
-    { id: '3', label: 'Log complaint', icon: 'warning-outline', route: null },
-    { id: '4', label: 'Schedule service', icon: 'calendar-outline', route: 'Services' },
+    { id: '1', label: 'Add customer', icon: 'person-add-outline', route: 'Customers', color: '#3B82F6', bg: '#EFF6FF' },
+    { id: '2', label: 'New order', icon: 'cart-outline', route: 'OrderForm', color: '#10B981', bg: '#ECFDF5' },
+    { id: '3', label: 'Log complaint', icon: 'warning-outline', route: 'ComplaintForm', color: '#F59E0B', bg: '#FFFBEB' },
+    { id: '4', label: 'Schedule service', icon: 'calendar-outline', route: 'Services', color: '#8B5CF6', bg: '#F5F3FF' },
 ];
 
 const DEFAULT_MONTHS = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -175,6 +177,19 @@ export default function HomeScreen({ navigation }) {
         }, [loadDashboard])
     );
 
+    useEffect(() => {
+        const sub = Notifications.addNotificationReceivedListener(() => {
+            loadDashboard(false);
+        });
+        const unsubAlerts = subscribeToNewNotificationAlerts(() => {
+            loadDashboard(false);
+        });
+        return () => {
+            sub.remove();
+            unsubAlerts();
+        };
+    }, [loadDashboard]);
+
     const summary = dashboard?.summary || {};
     const userName = dashboard?.user?.name || authUser?.name || 'User';
     const todayServices = Number(summary.today_services ?? 0);
@@ -224,6 +239,7 @@ export default function HomeScreen({ navigation }) {
     const activeYear = (activeBar.year_month || '').slice(0, 4) || String(new Date().getFullYear());
 
     const recentComplaints = (Array.isArray(dashboard?.latest_complaints) ? dashboard.latest_complaints : []).map((item) => ({
+        rawId: Number(item.id || 0),
         id: `#${item.id}`,
         customer: item.name || 'Customer',
         phone: item.mobile || '-',
@@ -236,8 +252,28 @@ export default function HomeScreen({ navigation }) {
     const totalComplaintsCount = Number(summary.total_complaints ?? 0);
     const openComplaintsCount = Number(summary.complaints ?? 0);
     const resolvedComplaintsCount = Number(summary.resolved_complaints ?? 0);
+    const resolvedRate = totalComplaintsCount > 0
+        ? Math.round((resolvedComplaintsCount / totalComplaintsCount) * 100)
+        : 0;
     const amcActiveRate = Math.min(100, Math.max(0, Number(summary.amc_active_rate ?? 0)));
     const activeAmcCount = Number(summary.active_amc ?? 0);
+
+    const complaintRingStyle = (() => {
+        if (totalComplaintsCount === 0) {
+            return { borderColor: colors.border };
+        }
+        if (openComplaintsCount === 0) {
+            return { borderColor: '#10B981' };
+        }
+        if (resolvedComplaintsCount === 0) {
+            return { borderColor: '#EF4444' };
+        }
+        return {
+            borderColor: '#10B981',
+            borderTopColor: '#EF4444',
+            borderRightColor: openComplaintsCount >= resolvedComplaintsCount ? '#EF4444' : '#10B981',
+        };
+    })();
 
     // Helper for staggered cards
     const getStaggerStyle = (index) => ({
@@ -380,57 +416,85 @@ export default function HomeScreen({ navigation }) {
                     </View>
                 </Animated.View>
 
-                {/* --- COMPLAINTS & QUICK ACTIONS ROW --- */}
-                <View style={styles.splitRow}>
-                    {/* Complaints Donut */}
-                    <Animated.View style={[styles.card, styles.halfCard, getStaggerStyle(5)]}>
-                        <View style={styles.cardHeader}>
-                            <Text style={styles.cardTitle}>Complaints</Text>
-                            <Ionicons name="arrow-up-outline" size={16} color={colors.muted} style={{ transform: [{ rotate: '45deg' }] }} />
+                {/* --- COMPLAINTS OVERVIEW --- */}
+                <Animated.View style={[styles.card, getStaggerStyle(5)]}>
+                    <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.navigate('Complaints')}>
+                        <View style={styles.complaintsHeaderRow}>
+                            <View>
+                                <Text style={styles.cardTitle}>Complaints</Text>
+                                <Text style={styles.cardSub}>Resolution status overview</Text>
+                            </View>
+                            <View style={styles.resolvedRatePill}>
+                                <Text style={styles.resolvedRateText}>{resolvedRate}% resolved</Text>
+                            </View>
                         </View>
-                        <View style={styles.donutWrap}>
-                            <View style={styles.donut}>
+
+                        <View style={styles.complaintsBody}>
+                            <View style={[styles.donut, complaintRingStyle]}>
                                 <Text style={styles.donutValue}>{totalComplaintsCount}</Text>
                                 <Text style={styles.donutLabel}>total</Text>
                             </View>
-                        </View>
-                        <View style={styles.legendRow}>
-                            <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
-                            <Text style={styles.legendText}>Open</Text>
-                            <Text style={styles.legendValue}>{openComplaintsCount}</Text>
-                        </View>
-                        <View style={styles.legendRow}>
-                            <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
-                            <Text style={styles.legendText}>Resolved</Text>
-                            <Text style={styles.legendValue}>{resolvedComplaintsCount}</Text>
-                        </View>
-                    </Animated.View>
 
-                    {/* Quick Actions Grid */}
-                    <Animated.View style={[styles.card, styles.halfCard, getStaggerStyle(6)]}>
-                        <View style={styles.cardHeader}>
+                            <View style={styles.complaintsStatsCol}>
+                                <View style={[styles.complaintMetricPill, { backgroundColor: '#FEF2F2' }]}>
+                                    <View style={styles.metricLeft}>
+                                        <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
+                                        <Text style={styles.metricLabel}>Open</Text>
+                                    </View>
+                                    <Text style={[styles.metricValue, { color: '#DC2626' }]}>{openComplaintsCount}</Text>
+                                </View>
+
+                                <View style={[styles.complaintMetricPill, { backgroundColor: '#ECFDF5' }]}>
+                                    <View style={styles.metricLeft}>
+                                        <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
+                                        <Text style={styles.metricLabel}>Resolved</Text>
+                                    </View>
+                                    <Text style={[styles.metricValue, { color: '#059669' }]}>{resolvedComplaintsCount}</Text>
+                                </View>
+                            </View>
+                        </View>
+                    </TouchableOpacity>
+                </Animated.View>
+
+                {/* --- QUICK ACTIONS --- */}
+                <Animated.View style={[styles.card, getStaggerStyle(6)]}>
+                    <View style={[styles.cardHeader, { marginBottom: 14 }]}>
+                        <View>
                             <Text style={styles.cardTitle}>Quick actions</Text>
+                            <Text style={styles.cardSub}>Shortcuts to everyday tasks</Text>
                         </View>
-                        <View style={styles.actionGrid}>
-                            {QUICK_ACTIONS.map((act) => (
-                                <TouchableOpacity
-                                    key={act.id}
-                                    style={styles.actionBtn}
-                                    onPress={() => act.route && navigation.navigate(act.route)}
-                                >
-                                    <Ionicons name={act.icon} size={18} color={colors.primary} />
-                                    <Text style={styles.actionText} numberOfLines={1}>{act.label}</Text>
-                                </TouchableOpacity>
-                            ))}
-                        </View>
-                    </Animated.View>
-                </View>
+                    </View>
+
+                    <View style={styles.actionsRows}>
+                        {[QUICK_ACTIONS.slice(0, 2), QUICK_ACTIONS.slice(2, 4)].map((pair, rowIdx) => (
+                            <View key={rowIdx} style={styles.actionRow}>
+                                {pair.map((act) => (
+                                    <TouchableOpacity
+                                        key={act.id}
+                                        activeOpacity={0.78}
+                                        style={styles.actionTile}
+                                        onPress={() => act.route && navigation.navigate(act.route)}
+                                    >
+                                        <View style={[styles.actionIconBox, { backgroundColor: act.bg }]}>
+                                            <Ionicons name={act.icon} size={20} color={act.color} />
+                                        </View>
+                                        <Text style={styles.actionText} numberOfLines={2}>
+                                            {act.label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                        ))}
+                    </View>
+                </Animated.View>
 
                 {/* --- RECENT COMPLAINTS --- */}
                 <Animated.View style={[styles.card, getStaggerStyle(7)]}>
-                    <View style={styles.cardHeader}>
+                    <View style={[styles.cardHeader, { marginBottom: 10 }]}>
                         <Text style={styles.cardTitle}>Recent complaints</Text>
-                        <TouchableOpacity><Text style={styles.linkText}>View all</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => navigation.navigate('Complaints')}>
+                            <Text style={styles.linkText}>View all</Text>
+                        </TouchableOpacity>
                     </View>
                     {recentComplaints.length === 0 ? (
                         <View style={[styles.complaintRow, { borderBottomWidth: 0 }]}>
@@ -438,7 +502,12 @@ export default function HomeScreen({ navigation }) {
                         </View>
                     ) : (
                         recentComplaints.map((item, i) => (
-                            <View key={item.id || i} style={[styles.complaintRow, i === recentComplaints.length - 1 && { borderBottomWidth: 0 }]}>
+                            <TouchableOpacity
+                                key={item.id || i}
+                                activeOpacity={0.7}
+                                style={[styles.complaintRow, i === recentComplaints.length - 1 && { borderBottomWidth: 0 }]}
+                                onPress={() => item.rawId && navigation.navigate('ComplaintDetails', { complaintId: item.rawId })}
+                            >
                                 <View style={styles.complaintInfo}>
                                     <Text style={styles.complaintId}>{item.id} <Text style={styles.complaintCustomer}>{item.customer}</Text></Text>
                                     <Text style={styles.complaintSub}>{item.phone}</Text>
@@ -450,7 +519,7 @@ export default function HomeScreen({ navigation }) {
                                 <View style={[styles.statusBadge, { backgroundColor: item.statusColor + '20' }]}>
                                     <Text style={[styles.statusText, { color: item.statusColor }]}>{item.status}</Text>
                                 </View>
-                            </View>
+                            </TouchableOpacity>
                         ))
                     )}
                 </Animated.View>
@@ -605,34 +674,101 @@ const styles = StyleSheet.create({
     chartInfoValue: { fontSize: 13, fontFamily: fonts.extraBold, color: colors.text },
     chartInfoDivider: { width: 1, height: '70%', backgroundColor: colors.border },
 
-    // Split Row (Complaints & Quick Actions)
-    splitRow: { flexDirection: 'row', marginHorizontal: 20, marginTop: 16, gap: 12 },
-    halfCard: { flex: 1, marginHorizontal: 0, marginTop: 0, padding: 14 },
-
-    // Complaints Donut
-    donutWrap: { alignItems: 'center', marginVertical: 10 },
+    // Complaints Overview
+    complaintsHeaderRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 16,
+    },
+    resolvedRatePill: {
+        backgroundColor: '#ECFDF5',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 12,
+    },
+    resolvedRateText: {
+        fontSize: 11,
+        fontFamily: fonts.bold,
+        color: '#059669',
+    },
+    complaintsBody: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 18,
+    },
     donut: {
-        width: 80, height: 80, borderRadius: 40,
-        borderWidth: 10, borderColor: '#F59E0B', borderRightColor: colors.border,
-        alignItems: 'center', justifyContent: 'center',
+        width: 86,
+        height: 86,
+        borderRadius: 43,
+        borderWidth: 9,
+        borderColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#F8FAFC',
     },
-    donutValue: { fontSize: 20, fontFamily: fonts.extraBold, color: colors.text },
-    donutLabel: { fontSize: 10, fontFamily: fonts.regular, color: colors.muted },
-    legendRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-    legendDot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
-    legendText: { flex: 1, fontSize: 11, fontFamily: fonts.medium, color: colors.muted },
-    legendValue: { fontSize: 11, fontFamily: fonts.bold, color: colors.text },
+    donutValue: { fontSize: 22, fontFamily: fonts.extraBold, color: colors.text },
+    donutLabel: { fontSize: 11, fontFamily: fonts.medium, color: colors.muted },
+    complaintsStatsCol: {
+        flex: 1,
+        gap: 10,
+    },
+    complaintMetricPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        borderRadius: 12,
+    },
+    metricLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    metricLabel: {
+        fontSize: 13,
+        fontFamily: fonts.semiBold,
+        color: colors.text,
+    },
+    metricValue: {
+        fontSize: 15,
+        fontFamily: fonts.extraBold,
+    },
+    legendDot: { width: 8, height: 8, borderRadius: 4, marginRight: 8 },
+    legendText: { flex: 1, fontSize: 12, fontFamily: fonts.medium, color: colors.muted },
 
-    // Quick Actions Grid
-    actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-    actionBtn: {
-        width: '47%', backgroundColor: colors.background, borderRadius: 10,
-        paddingVertical: 10, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center',
+    // Quick Actions Grid (2x2 clean horizontal tiles)
+    actionsRows: { gap: 10 },
+    actionRow: { flexDirection: 'row', gap: 10 },
+    actionTile: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: colors.inputBg,
+        borderWidth: 1,
+        borderColor: '#E2ECF7',
+        borderRadius: 14,
+        paddingVertical: 11,
+        paddingHorizontal: 11,
+        gap: 10,
     },
-    actionText: { fontSize: 10, fontFamily: fonts.semiBold, color: colors.text, marginTop: 6, textAlign: 'center' },
+    actionIconBox: {
+        width: 36,
+        height: 36,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    actionText: {
+        flex: 1,
+        fontSize: 12.5,
+        fontFamily: fonts.bold,
+        color: colors.text,
+        lineHeight: 16,
+    },
 
     // Recent Complaints
-    complaintRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: 12 },
+    complaintRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: 12 },
     complaintInfo: { flex: 1.2 },
     complaintId: { fontSize: 12, fontFamily: fonts.bold, color: colors.text },
     complaintCustomer: { fontFamily: fonts.medium, color: colors.muted },

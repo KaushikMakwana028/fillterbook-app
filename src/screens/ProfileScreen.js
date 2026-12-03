@@ -156,6 +156,11 @@ export default function ProfileScreen({ navigation }) {
                         icon="card-outline"
                         label="EMI"
                         onPress={() => navigation.navigate('Emi')}
+                    />
+                    <MenuRow
+                        icon="warning-outline"
+                        label="Complaints"
+                        onPress={() => navigation.navigate('Complaints')}
                         isLast
                     />
                 </Animated.View>

@@ -1,5 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_ENDPOINTS, TOKEN_KEY, USER_KEY, apiRequest } from '../config/api';
+import {
+    getCachedPushToken,
+    getDevicePushMetadata,
+    getOrCreateDeviceId,
+    resetLastSeenNotificationId,
+} from './pushNotificationHelper';
 
 export async function getStoredToken() {
     try {
@@ -44,6 +50,7 @@ export async function saveStoredUser(user) {
 export async function clearAuthSession() {
     try {
         await AsyncStorage.multiRemove([TOKEN_KEY, USER_KEY]);
+        await resetLastSeenNotificationId();
     } catch {
         // Ignore storage errors silently
     }
@@ -57,9 +64,18 @@ export function sendLoginOtp(mobile) {
 }
 
 export async function verifyLoginOtp(mobile, otp) {
+    const pushMeta = await getDevicePushMetadata();
     const res = await apiRequest(API_ENDPOINTS.LOGIN_VERIFY_OTP, {
         method: 'POST',
-        body: { mobile, otp },
+        body: {
+            mobile,
+            otp,
+            ...(pushMeta.fcm_token ? { fcm_token: pushMeta.fcm_token } : {}),
+            device_id: pushMeta.device_id,
+            device_type: pushMeta.device_type,
+            device_name: pushMeta.device_name,
+            app_version: pushMeta.app_version,
+        },
     });
     await saveAuthSession(res.token, res.data);
     return res;
@@ -78,9 +94,18 @@ export function sendRegisterOtp({ name, store_name, email, mobile }) {
 }
 
 export async function verifyRegisterOtp(mobile, otp) {
+    const pushMeta = await getDevicePushMetadata();
     const res = await apiRequest(API_ENDPOINTS.REGISTER_VERIFY_OTP, {
         method: 'POST',
-        body: { mobile, otp },
+        body: {
+            mobile,
+            otp,
+            ...(pushMeta.fcm_token ? { fcm_token: pushMeta.fcm_token } : {}),
+            device_id: pushMeta.device_id,
+            device_type: pushMeta.device_type,
+            device_name: pushMeta.device_name,
+            app_version: pushMeta.app_version,
+        },
     });
     await saveAuthSession(res.token, res.data);
     return res;
@@ -88,8 +113,16 @@ export async function verifyRegisterOtp(mobile, otp) {
 
 export async function logoutUser() {
     try {
+        const [device_id, fcm_token] = await Promise.all([
+            getOrCreateDeviceId(),
+            getCachedPushToken(),
+        ]);
         await apiRequest(API_ENDPOINTS.LOGOUT, {
             method: 'POST',
+            body: {
+                device_id,
+                ...(fcm_token ? { fcm_token } : {}),
+            },
             auth: true,
         });
     } catch {

@@ -15,10 +15,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import * as Notifications from 'expo-notifications';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import PaginationBar from '../components/PaginationBar';
+import { subscribeToNewNotificationAlerts } from '../services/pushNotificationHelper';
 import {
     deleteNotification,
     fetchNotifications,
@@ -124,6 +126,19 @@ export default function NotificationsScreen({ navigation }) {
             loadNotifications();
         }, [loadNotifications])
     );
+
+    useEffect(() => {
+        const sub = Notifications.addNotificationReceivedListener(() => {
+            loadNotifications();
+        });
+        const unsubAlerts = subscribeToNewNotificationAlerts(() => {
+            loadNotifications();
+        });
+        return () => {
+            sub.remove();
+            unsubAlerts();
+        };
+    }, [loadNotifications]);
 
     const handleFilterChange = (nextStatus) => {
         if (nextStatus === statusFilter) return;

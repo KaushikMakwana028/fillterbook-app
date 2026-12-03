@@ -63,7 +63,15 @@ export const API_ENDPOINTS = {
     EMI_DETAILS: '/emi/details',
     EMI_UPDATE: '/emi/update',
 
+    // Complaints
+    COMPLAINT_LIST: '/complaint/list',
+    COMPLAINT_DETAILS: '/complaint/details',
+    COMPLAINT_ADD: '/complaint/add',
+    COMPLAINT_STATUS: '/complaint/status',
+    COMPLAINT_DELETE: '/complaint/delete',
+
     // Notifications
+    SAVE_DEVICE_TOKEN: '/save_device_token',
     NOTIFICATION_LIST: '/get_notification',
     NOTIFICATION_READ: '/read_notification',
     NOTIFICATION_READ_ALL: '/read_all_notifications',

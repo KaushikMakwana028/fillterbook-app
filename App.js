@@ -1,9 +1,9 @@
-import React, { useEffect } from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, AppState, StyleSheet } from 'react-native';
 import {
   useFonts,
   Urbanist_400Regular,
@@ -12,10 +12,20 @@ import {
   Urbanist_700Bold,
   Urbanist_800ExtraBold,
 } from '@expo-google-fonts/urbanist';
+import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 
 import BottomBar from './src/components/BottomBar';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { markNotificationRead } from './src/services/notificationService';
+import {
+  canUseRemotePush,
+  checkForNewNotifications,
+  ensureNotificationPermissionsAndChannel,
+  isValidExpoToken,
+  registerDevicePushToken,
+  resolveRouteFromPushData,
+} from './src/services/pushNotificationHelper';
 import LoginScreen from './src/screens/LoginScreen';
 import SignupScreen from './src/screens/SignupScreen';
 import OtpVerifyScreen from './src/screens/OtpVerifyScreen';
@@ -25,7 +35,9 @@ import OrdersScreen from './src/screens/OrdersScreen';
 import AmcContractsScreen from './src/screens/AmcContractsScreen';
 import AmcFormScreen from './src/screens/AmcFormScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
-// import ComplaintsScreen from './src/screens/ComplaintsScreen'; // Uncomment when created
+import ComplaintsScreen from './src/screens/ComplaintsScreen';
+import ComplaintDetailsScreen from './src/screens/ComplaintDetailsScreen';
+import ComplaintFormScreen from './src/screens/ComplaintFormScreen';
 
 import { colors } from './src/theme/colors';
 import ServicesScreen from './src/screens/ServicesScreen';
@@ -46,6 +58,7 @@ SplashScreen.preventAutoHideAsync();
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+const navigationRef = createNavigationContainerRef();
 
 function MainTabs() {
   return (
@@ -72,12 +85,94 @@ function AppNavigator() {
     Urbanist_800ExtraBold,
   });
   const { isAuthenticated, authLoading } = useAuth();
+  const pendingPushTarget = useRef(null);
+  const handledNotifIds = useRef(new Set());
+
+  const handleNotificationResponse = useCallback((response) => {
+    const reqId = response?.notification?.request?.identifier;
+    if (reqId && handledNotifIds.current.has(reqId)) {
+      return;
+    }
+    if (reqId) {
+      handledNotifIds.current.add(reqId);
+    }
+
+    const data = response?.notification?.request?.content?.data || {};
+    const notifId = Number(data?.notification_id || 0);
+    if (notifId > 0) {
+      markNotificationRead(notifId).catch(() => {});
+    }
+
+    const target = resolveRouteFromPushData(data);
+    if (navigationRef.isReady()) {
+      navigationRef.navigate(target.name, target.params);
+    } else {
+      pendingPushTarget.current = target;
+    }
+  }, []);
 
   useEffect(() => {
     if (fontsLoaded && !authLoading) {
       SplashScreen.hideAsync();
     }
   }, [fontsLoaded, authLoading]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return undefined;
+    }
+
+    ensureNotificationPermissionsAndChannel();
+
+    let tokenSub = null;
+    if (canUseRemotePush()) {
+      registerDevicePushToken();
+      try {
+        tokenSub = Notifications.addPushTokenListener((pushToken) => {
+          const nextToken = typeof pushToken?.data === 'string' ? pushToken.data : '';
+          if (isValidExpoToken(nextToken)) {
+            registerDevicePushToken(nextToken);
+          }
+        });
+      } catch {
+        // Ignore remote push listener registration on unsupported runtimes (e.g., Expo Go Android)
+      }
+    }
+
+    // Initialize unread notification baseline, then surface new notifications while app is open
+    checkForNewNotifications({ notifyIfNew: false });
+
+    const pollTimer = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        checkForNewNotifications({ notifyIfNew: true });
+      }
+    }, 10000);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        checkForNewNotifications({ notifyIfNew: true });
+      }
+    });
+
+    const responseSub = Notifications.addNotificationResponseReceivedListener(
+      handleNotificationResponse
+    );
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((lastResponse) => {
+        if (lastResponse) {
+          handleNotificationResponse(lastResponse);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      clearInterval(pollTimer);
+      appStateSub.remove();
+      tokenSub?.remove();
+      responseSub.remove();
+    };
+  }, [isAuthenticated, handleNotificationResponse]);
 
   if (!fontsLoaded || authLoading) {
     return (
@@ -88,7 +183,16 @@ function AppNavigator() {
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer
+      ref={navigationRef}
+      onReady={() => {
+        if (isAuthenticated && pendingPushTarget.current) {
+          const target = pendingPushTarget.current;
+          pendingPushTarget.current = null;
+          navigationRef.navigate(target.name, target.params);
+        }
+      }}
+    >
       <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
         {isAuthenticated ? (
           <>
@@ -106,6 +210,9 @@ function AppNavigator() {
             <Stack.Screen name="ProductDetails" component={ProductDetailsScreen} />
             <Stack.Screen name="Emi" component={EmiScreen} />
             <Stack.Screen name="EmiDetails" component={EmiDetailsScreen} />
+            <Stack.Screen name="Complaints" component={ComplaintsScreen} />
+            <Stack.Screen name="ComplaintDetails" component={ComplaintDetailsScreen} />
+            <Stack.Screen name="ComplaintForm" component={ComplaintFormScreen} />
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
             <Stack.Screen name="NotificationDetails" component={NotificationDetailsScreen} />
           </>
