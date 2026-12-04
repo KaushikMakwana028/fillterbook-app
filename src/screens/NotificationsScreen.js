@@ -3,6 +3,7 @@ import {
     ActivityIndicator,
     Alert,
     Animated,
+    Image,
     RefreshControl,
     ScrollView,
     StyleSheet,
@@ -20,7 +21,7 @@ import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import PaginationBar from '../components/PaginationBar';
-import { subscribeToNewNotificationAlerts } from '../services/pushNotificationHelper';
+import { resolveRouteFromPushData, subscribeToNewNotificationAlerts } from '../services/pushNotificationHelper';
 import {
     deleteNotification,
     fetchNotifications,
@@ -59,6 +60,7 @@ export default function NotificationsScreen({ navigation }) {
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
     const scrollRef = useRef(null);
+    const requestSeqRef = useRef(0);
     const stateRef = useRef({
         status: '',
         page: 1,
@@ -93,22 +95,42 @@ export default function NotificationsScreen({ navigation }) {
         setError('');
 
         try {
-            const res = await fetchNotifications({
+            const reqId = ++requestSeqRef.current;
+            let activePage = targetPage;
+            let res = await fetchNotifications({
                 status,
-                page: targetPage,
+                page: activePage,
                 per_page: PER_PAGE,
             });
-            const list = Array.isArray(res?.data) ? res.data : [];
-            const meta = res?.meta || {};
+            if (reqId !== requestSeqRef.current) return;
+            let list = Array.isArray(res?.data) ? res.data : [];
+            let meta = res?.meta || {};
+            let resolvedLastPage = Number(meta.total_pages ?? meta.last_page ?? 1);
+
+            if (list.length === 0 && resolvedLastPage > 0 && activePage > resolvedLastPage) {
+                activePage = resolvedLastPage;
+                res = await fetchNotifications({
+                    status,
+                    page: activePage,
+                    per_page: PER_PAGE,
+                });
+                if (reqId !== requestSeqRef.current) return;
+                list = Array.isArray(res?.data) ? res.data : [];
+                meta = res?.meta || {};
+                resolvedLastPage = Number(meta.total_pages ?? meta.last_page ?? 1);
+            }
+
             const filteredTotal = Number(meta.total ?? list.length);
+            const resolvedPage = Number(meta.current_page ?? meta.page ?? activePage);
 
             setNotifications(list);
             setTotalCount(filteredTotal);
             setTotalAllCount(Number(res?.total_count ?? filteredTotal));
             setUnreadCount(Number(res?.unread_count ?? 0));
-            setPage(Number(meta.current_page ?? meta.page ?? targetPage));
-            setLastPage(Number(meta.total_pages ?? meta.last_page ?? 1));
+            setPage(resolvedPage);
+            setLastPage(resolvedLastPage);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -165,10 +187,22 @@ export default function NotificationsScreen({ navigation }) {
             );
             setUnreadCount((prev) => Math.max(0, prev - 1));
             markNotificationRead(item.id).catch(async (err) => {
+                if (err?.isStaleSession) return;
                 if (err?.status === 401) {
                     await clearSession();
                 }
             });
+        }
+
+        const target = resolveRouteFromPushData({
+            type: item?.type,
+            reference_id: item?.reference_id,
+            notification_id: item?.id,
+        });
+
+        if (target?.name && target.name !== 'Notifications' && target.params) {
+            navigation.navigate(target.name, target.params);
+            return;
         }
 
         navigation.navigate('NotificationDetails', { notification: nextItem });
@@ -186,6 +220,7 @@ export default function NotificationsScreen({ navigation }) {
                 setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -222,6 +257,7 @@ export default function NotificationsScreen({ navigation }) {
                 isRefresh: true,
             });
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -273,6 +309,9 @@ export default function NotificationsScreen({ navigation }) {
                     </View>
 
                     <View style={styles.titleRow}>
+                        <View style={styles.headerLogoWrap}>
+                            <Image source={require('../../assets/logo.png')} style={styles.headerLogo} />
+                        </View>
                         <View style={{ flex: 1 }}>
                             <Text style={styles.headerTitle}>Notifications</Text>
                             <Text style={styles.headerSub}>
@@ -280,7 +319,7 @@ export default function NotificationsScreen({ navigation }) {
                                     ? `${unreadCount} unread • ${totalAllCount} total`
                                     : totalAllCount > 0
                                         ? `All caught up • ${totalAllCount} total`
-                                        : 'Stay updated on services, EMIs & complaints'}
+                                        : 'Stay updated on services, EMIs, AMCs & complaints'}
                             </Text>
                         </View>
                     </View>
@@ -506,6 +545,22 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     titleRow: { flexDirection: 'row', alignItems: 'center' },
+    headerLogoWrap: {
+        width: 42,
+        height: 42,
+        borderRadius: 12,
+        backgroundColor: colors.white,
+        padding: 3,
+        marginRight: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerLogo: {
+        width: '100%',
+        height: '100%',
+        borderRadius: 9,
+        resizeMode: 'contain',
+    },
     headerTitle: { color: colors.white, fontSize: 24, fontFamily: fonts.extraBold },
     headerSub: {
         color: 'rgba(255,255,255,0.85)',

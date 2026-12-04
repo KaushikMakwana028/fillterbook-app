@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_ENDPOINTS, TOKEN_KEY, USER_KEY, apiRequest } from '../config/api';
+import { API_ENDPOINTS, TOKEN_KEY, USER_KEY, apiRequest, bumpSessionEpoch } from '../config/api';
 import {
     getCachedPushToken,
     getDevicePushMetadata,
@@ -25,6 +25,7 @@ export async function getStoredUser() {
 }
 
 export async function saveAuthSession(token, user) {
+    bumpSessionEpoch();
     try {
         if (token) {
             await AsyncStorage.setItem(TOKEN_KEY, token);
@@ -48,12 +49,39 @@ export async function saveStoredUser(user) {
 }
 
 export async function clearAuthSession() {
+    bumpSessionEpoch();
     try {
+        const user = await getStoredUser();
         await AsyncStorage.multiRemove([TOKEN_KEY, USER_KEY]);
-        await resetLastSeenNotificationId();
+        await resetLastSeenNotificationId(user?.id);
     } catch {
         // Ignore storage errors silently
     }
+}
+
+async function buildAuthPushFields() {
+    const pushMeta = await getDevicePushMetadata();
+    return {
+        ...(pushMeta.fcm_token ? { fcm_token: pushMeta.fcm_token } : {}),
+        device_id: pushMeta.device_id,
+        device_type: pushMeta.device_type,
+        device_name: pushMeta.device_name,
+        app_version: pushMeta.app_version,
+    };
+}
+
+export async function loginWithPassword(mobile, password) {
+    const pushFields = await buildAuthPushFields();
+    const res = await apiRequest(API_ENDPOINTS.LOGIN, {
+        method: 'POST',
+        body: {
+            mobile,
+            password,
+            ...pushFields,
+        },
+    });
+    await saveAuthSession(res.token, res.data);
+    return res;
 }
 
 export function sendLoginOtp(mobile) {
@@ -64,17 +92,13 @@ export function sendLoginOtp(mobile) {
 }
 
 export async function verifyLoginOtp(mobile, otp) {
-    const pushMeta = await getDevicePushMetadata();
+    const pushFields = await buildAuthPushFields();
     const res = await apiRequest(API_ENDPOINTS.LOGIN_VERIFY_OTP, {
         method: 'POST',
         body: {
             mobile,
             otp,
-            ...(pushMeta.fcm_token ? { fcm_token: pushMeta.fcm_token } : {}),
-            device_id: pushMeta.device_id,
-            device_type: pushMeta.device_type,
-            device_name: pushMeta.device_name,
-            app_version: pushMeta.app_version,
+            ...pushFields,
         },
     });
     await saveAuthSession(res.token, res.data);
@@ -94,17 +118,13 @@ export function sendRegisterOtp({ name, store_name, email, mobile }) {
 }
 
 export async function verifyRegisterOtp(mobile, otp) {
-    const pushMeta = await getDevicePushMetadata();
+    const pushFields = await buildAuthPushFields();
     const res = await apiRequest(API_ENDPOINTS.REGISTER_VERIFY_OTP, {
         method: 'POST',
         body: {
             mobile,
             otp,
-            ...(pushMeta.fcm_token ? { fcm_token: pushMeta.fcm_token } : {}),
-            device_id: pushMeta.device_id,
-            device_type: pushMeta.device_type,
-            device_name: pushMeta.device_name,
-            app_version: pushMeta.app_version,
+            ...pushFields,
         },
     });
     await saveAuthSession(res.token, res.data);

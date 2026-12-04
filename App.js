@@ -53,6 +53,7 @@ import ProductsScreen from './src/screens/ProductsScreen';
 import ProductDetailsScreen from './src/screens/ProductDetailsScreen';
 import EmiScreen from './src/screens/EmiScreen';
 import EmiDetailsScreen from './src/screens/EmiDetailsScreen';
+import PlansScreen from './src/screens/PlansScreen';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -84,11 +85,32 @@ function AppNavigator() {
     Urbanist_700Bold,
     Urbanist_800ExtraBold,
   });
-  const { isAuthenticated, authLoading } = useAuth();
+  const { isAuthenticated, authLoading, user } = useAuth();
+  const activeUserId = Number(user?.id || 0);
   const pendingPushTarget = useRef(null);
   const handledNotifIds = useRef(new Set());
+  const lastNotificationResponse = Notifications.useLastNotificationResponse();
+
+  const flushPendingPushNavigation = useCallback(() => {
+    const target = pendingPushTarget.current;
+    if (!target) return;
+    if (!fontsLoaded || authLoading || !isAuthenticated || !navigationRef.isReady()) {
+      return;
+    }
+
+    pendingPushTarget.current = null;
+    if (target.storeId > 0 && activeUserId > 0 && target.storeId !== activeUserId) {
+      return;
+    }
+    if (target.notificationId > 0) {
+      markNotificationRead(target.notificationId).catch(() => {});
+    }
+    navigationRef.navigate(target.name, target.params);
+  }, [fontsLoaded, authLoading, isAuthenticated, activeUserId]);
 
   const handleNotificationResponse = useCallback((response) => {
+    if (!response) return;
+
     const reqId = response?.notification?.request?.identifier;
     if (reqId && handledNotifIds.current.has(reqId)) {
       return;
@@ -98,18 +120,15 @@ function AppNavigator() {
     }
 
     const data = response?.notification?.request?.content?.data || {};
-    const notifId = Number(data?.notification_id || 0);
-    if (notifId > 0) {
-      markNotificationRead(notifId).catch(() => {});
-    }
-
     const target = resolveRouteFromPushData(data);
-    if (navigationRef.isReady()) {
-      navigationRef.navigate(target.name, target.params);
-    } else {
-      pendingPushTarget.current = target;
-    }
-  }, []);
+    pendingPushTarget.current = {
+      ...target,
+      storeId: Number(data?.store_id || 0),
+      notificationId: Number(data?.notification_id || 0),
+    };
+
+    flushPendingPushNavigation();
+  }, [flushPendingPushNavigation]);
 
   useEffect(() => {
     if (fontsLoaded && !authLoading) {
@@ -117,62 +136,110 @@ function AppNavigator() {
     }
   }, [fontsLoaded, authLoading]);
 
+  // Listen to background & closed-app notification taps immediately on mount
   useEffect(() => {
-    if (!isAuthenticated) {
-      return undefined;
-    }
-
-    ensureNotificationPermissionsAndChannel();
-
-    let tokenSub = null;
-    if (canUseRemotePush()) {
-      registerDevicePushToken();
-      try {
-        tokenSub = Notifications.addPushTokenListener((pushToken) => {
-          const nextToken = typeof pushToken?.data === 'string' ? pushToken.data : '';
-          if (isValidExpoToken(nextToken)) {
-            registerDevicePushToken(nextToken);
-          }
-        });
-      } catch {
-        // Ignore remote push listener registration on unsupported runtimes (e.g., Expo Go Android)
-      }
-    }
-
-    // Initialize unread notification baseline, then surface new notifications while app is open
-    checkForNewNotifications({ notifyIfNew: false });
-
-    const pollTimer = setInterval(() => {
-      if (AppState.currentState === 'active') {
-        checkForNewNotifications({ notifyIfNew: true });
-      }
-    }, 10000);
-
-    const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
-        checkForNewNotifications({ notifyIfNew: true });
-      }
-    });
-
     const responseSub = Notifications.addNotificationResponseReceivedListener(
       handleNotificationResponse
     );
 
     Notifications.getLastNotificationResponseAsync()
-      .then((lastResponse) => {
-        if (lastResponse) {
-          handleNotificationResponse(lastResponse);
+      .then((response) => {
+        if (response) {
+          handleNotificationResponse(response);
         }
       })
       .catch(() => {});
 
     return () => {
-      clearInterval(pollTimer);
-      appStateSub.remove();
-      tokenSub?.remove();
       responseSub.remove();
     };
-  }, [isAuthenticated, handleNotificationResponse]);
+  }, [handleNotificationResponse]);
+
+  useEffect(() => {
+    if (lastNotificationResponse) {
+      handleNotificationResponse(lastNotificationResponse);
+    }
+  }, [lastNotificationResponse, handleNotificationResponse]);
+
+  // Flush any queued notification navigation once fonts, auth, and NavigationContainer are ready
+  useEffect(() => {
+    flushPendingPushNavigation();
+  }, [flushPendingPushNavigation]);
+
+  // Clear pending navigation if user explicitly logs out or switches admin accounts
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      pendingPushTarget.current = null;
+      handledNotifIds.current.clear();
+    }
+  }, [authLoading, isAuthenticated]);
+
+  useEffect(() => {
+    pendingPushTarget.current = null;
+    handledNotifIds.current.clear();
+  }, [activeUserId]);
+
+  // Register push token (awaited first) and check unread notifications after login / app start
+  useEffect(() => {
+    if (authLoading || !isAuthenticated) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let tokenSub = null;
+    let pollTimer = null;
+    let appStateSub = null;
+
+    const initNotifications = async () => {
+      try {
+        await ensureNotificationPermissionsAndChannel();
+        if (cancelled) return;
+
+        if (canUseRemotePush()) {
+          await registerDevicePushToken();
+          if (cancelled) return;
+
+          try {
+            tokenSub = Notifications.addPushTokenListener((pushToken) => {
+              const nextToken = typeof pushToken?.data === 'string' ? pushToken.data : '';
+              if (isValidExpoToken(nextToken)) {
+                registerDevicePushToken(nextToken);
+              }
+            });
+          } catch {
+            // Ignore remote push listener registration on unsupported runtimes (e.g., Expo Go Android)
+          }
+        }
+
+        if (cancelled) return;
+        await checkForNewNotifications({ notifyIfNew: false });
+        if (cancelled) return;
+
+        pollTimer = setInterval(() => {
+          if (AppState.currentState === 'active') {
+            checkForNewNotifications({ notifyIfNew: true });
+          }
+        }, 10000);
+
+        appStateSub = AppState.addEventListener('change', (nextState) => {
+          if (nextState === 'active') {
+            checkForNewNotifications({ notifyIfNew: true });
+          }
+        });
+      } catch {
+        // Denied permission or push failure must never crash the app
+      }
+    };
+
+    initNotifications();
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+      appStateSub?.remove();
+      tokenSub?.remove();
+    };
+  }, [authLoading, isAuthenticated, activeUserId]);
 
   if (!fontsLoaded || authLoading) {
     return (
@@ -185,15 +252,12 @@ function AppNavigator() {
   return (
     <NavigationContainer
       ref={navigationRef}
-      onReady={() => {
-        if (isAuthenticated && pendingPushTarget.current) {
-          const target = pendingPushTarget.current;
-          pendingPushTarget.current = null;
-          navigationRef.navigate(target.name, target.params);
-        }
-      }}
+      onReady={flushPendingPushNavigation}
     >
-      <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+      <Stack.Navigator
+        key={isAuthenticated ? `auth-${activeUserId}` : 'guest'}
+        screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
+      >
         {isAuthenticated ? (
           <>
             {/* Main App Stack */}
@@ -215,6 +279,7 @@ function AppNavigator() {
             <Stack.Screen name="ComplaintForm" component={ComplaintFormScreen} />
             <Stack.Screen name="Notifications" component={NotificationsScreen} />
             <Stack.Screen name="NotificationDetails" component={NotificationDetailsScreen} />
+            <Stack.Screen name="Plans" component={PlansScreen} />
           </>
         ) : (
           <>

@@ -4,6 +4,7 @@ import {
     deleteAccount as deleteAccountRequest,
     getStoredToken,
     getStoredUser,
+    loginWithPassword as loginWithPasswordRequest,
     logoutUser as logoutRequest,
     saveStoredUser,
     sendLoginOtp as sendLoginOtpRequest,
@@ -35,6 +36,13 @@ export function AuthProvider({ children }) {
         return () => {
             active = false;
         };
+    }, []);
+
+    const loginWithPassword = useCallback(async (mobile, password) => {
+        const res = await loginWithPasswordRequest(mobile, password);
+        setToken(res?.token || null);
+        setUser(res?.data || null);
+        return res;
     }, []);
 
     const sendLoginOtp = useCallback((mobile) => sendLoginOtpRequest(mobile), []);
@@ -71,6 +79,11 @@ export function AuthProvider({ children }) {
     const updateUser = useCallback(async (nextUser) => {
         if (!nextUser) return;
         setUser((prev) => {
+            if (prev) {
+                const keys = Object.keys(nextUser);
+                const unchanged = keys.every((k) => prev[k] === nextUser[k]);
+                if (unchanged) return prev;
+            }
             const merged = prev ? { ...prev, ...nextUser } : nextUser;
             saveStoredUser(merged);
             return merged;
@@ -90,6 +103,7 @@ export function AuthProvider({ children }) {
                 user,
                 isAuthenticated: Boolean(token),
                 authLoading,
+                loginWithPassword,
                 sendLoginOtp,
                 verifyLoginOtp,
                 sendRegisterOtp,

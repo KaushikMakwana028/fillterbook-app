@@ -27,14 +27,11 @@ import {
     updateProduct,
 } from '../services/productService';
 
-const formatRupees = (value, fallback = '₹0.00') => {
+const formatRupees = (value, fallback = '₹0') => {
     if (value === null || value === undefined || value === '') return fallback;
     const num = Number(value);
     if (Number.isNaN(num)) return fallback;
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    return `₹${Math.round(num).toLocaleString('en-IN')}`;
 };
 
 const formatDate = (dateStr) => {
@@ -108,6 +105,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
                 setProduct(res.data);
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -157,6 +155,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
     };
 
     const handleSaveEdit = async () => {
+        if (saving) return;
         if (!form.name.trim()) {
             Alert.alert('Validation', 'Product name is required.');
             return;
@@ -176,6 +175,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
             setEditVisible(false);
             Alert.alert('Updated', res?.message || 'Product updated successfully.');
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -201,6 +201,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
                             await deleteProduct(productId);
                             navigation.goBack();
                         } catch (err) {
+                            if (err?.isStaleSession) return;
                             if (err?.status === 401) {
                                 await clearSession();
                                 return;

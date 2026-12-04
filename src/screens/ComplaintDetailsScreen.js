@@ -133,6 +133,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
           setComplaint(res.data);
         }
       } catch (err) {
+        if (err?.isStaleSession) return;
         if (err?.status === 401) {
           await clearSession();
           return;
@@ -191,6 +192,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
         res?.message || `Complaint marked as ${action.label}.`,
       );
     } catch (err) {
+      if (err?.isStaleSession) return;
       if (err?.status === 401) {
         await clearSession();
         return;
@@ -226,6 +228,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
         [{ text: "OK", onPress: () => navigation.goBack() }],
       );
     } catch (err) {
+      if (err?.isStaleSession) return;
       if (err?.status === 401) {
         await clearSession();
         return;

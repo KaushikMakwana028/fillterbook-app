@@ -80,6 +80,7 @@ export default function ServicesScreen({ navigation }) {
     const slideAnim = useRef(new Animated.Value(20)).current;
     const searchTimer = useRef(null);
     const scrollRef = useRef(null);
+    const requestSeqRef = useRef(0);
     const stateRef = useRef({
         search: '',
         status: '',
@@ -123,23 +124,46 @@ export default function ServicesScreen({ navigation }) {
         setError('');
 
         try {
-            const res = await fetchServices({
+            const reqId = ++requestSeqRef.current;
+            let activePage = targetPage;
+            let res = await fetchServices({
                 search: searchText,
                 status,
                 month,
                 year,
-                page: targetPage,
+                page: activePage,
                 per_page: PER_PAGE,
             });
-            const list = Array.isArray(res?.data) ? res.data : [];
-            const meta = res?.meta || {};
+            if (reqId !== requestSeqRef.current) return;
+            let list = Array.isArray(res?.data) ? res.data : [];
+            let meta = res?.meta || {};
+            let resolvedLastPage = Number(meta.total_pages ?? meta.last_page ?? 1);
+
+            if (list.length === 0 && resolvedLastPage > 0 && activePage > resolvedLastPage) {
+                activePage = resolvedLastPage;
+                res = await fetchServices({
+                    search: searchText,
+                    status,
+                    month,
+                    year,
+                    page: activePage,
+                    per_page: PER_PAGE,
+                });
+                if (reqId !== requestSeqRef.current) return;
+                list = Array.isArray(res?.data) ? res.data : [];
+                meta = res?.meta || {};
+                resolvedLastPage = Number(meta.total_pages ?? meta.last_page ?? 1);
+            }
+
             const total = Number(meta.total ?? res?.total_services ?? list.length);
+            const resolvedPage = Number(meta.current_page ?? meta.page ?? activePage);
 
             setServices(list);
             setTotalCount(total);
-            setPage(Number(meta.current_page ?? meta.page ?? targetPage));
-            setLastPage(Number(meta.total_pages ?? meta.last_page ?? 1));
+            setPage(resolvedPage);
+            setLastPage(resolvedLastPage);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -227,6 +251,7 @@ export default function ServicesScreen({ navigation }) {
     };
 
     const handleAddService = async () => {
+        if (saving) return;
         const cleanMobile = form.mobile.replace(/\D/g, '');
         if (!form.customer_name.trim() || cleanMobile.length < 10 || !form.address.trim() || !form.product_name.trim()) {
             Alert.alert('Required Fields', 'Please enter customer name, 10-digit mobile number, address, and product name.');
@@ -255,9 +280,11 @@ export default function ServicesScreen({ navigation }) {
                 start_service_date: form.start_service_date.trim(),
             });
             setAddVisible(false);
+            setSearch('');
             Alert.alert('Added', res?.message || 'Service schedule added successfully.');
-            loadServices({ searchText: search, targetPage: 1, append: false });
+            loadServices({ searchText: '', targetPage: 1 });
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

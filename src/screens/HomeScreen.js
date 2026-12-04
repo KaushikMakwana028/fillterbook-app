@@ -161,6 +161,7 @@ export default function HomeScreen({ navigation }) {
                 animateBars();
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -320,7 +321,13 @@ export default function HomeScreen({ navigation }) {
                                 onPress={() => navigation.navigate('Notifications')}
                             >
                                 <Ionicons name="notifications-outline" size={22} color={colors.white} />
-                                {unreadNotifications > 0 ? <View style={styles.notificationBadge} /> : null}
+                                {unreadNotifications > 0 ? (
+                                    <View style={styles.notificationBadge}>
+                                        <Text style={styles.notificationBadgeText}>
+                                            {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                                        </Text>
+                                    </View>
+                                ) : null}
                             </TouchableOpacity>
                         </View>
                     </LinearGradient>
@@ -787,13 +794,24 @@ const styles = StyleSheet.create({
     healthValueSmall: { fontSize: 12, fontFamily: fonts.bold, color: colors.text },
     notificationBadge: {
         position: 'absolute',
-        top: 10,
-        right: 10,
-        width: 8,
-        height: 8,
-        borderRadius: 4,
+        top: -3,
+        right: -3,
+        minWidth: 19,
+        height: 19,
+        paddingHorizontal: 5,
+        borderRadius: 10,
         backgroundColor: '#EF4444',
-        borderWidth: 1,
-        borderColor: colors.primaryDark,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1.5,
+        borderColor: colors.primary,
+    },
+    notificationBadgeText: {
+        color: colors.white,
+        fontSize: 10,
+        fontFamily: fonts.extraBold,
+        lineHeight: 12,
+        includeFontPadding: false,
+        textAlign: 'center',
     },
 });

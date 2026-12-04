@@ -43,11 +43,8 @@ const formatDate = (dateStr) => {
 };
 
 const formatRupees = (amount) => {
-    const num = Number(amount || 0);
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    const rounded = Math.round(Number(amount || 0));
+    return `₹${rounded.toLocaleString('en-IN')}`;
 };
 
 export default function EmiScreen({ navigation }) {
@@ -72,6 +69,7 @@ export default function EmiScreen({ navigation }) {
     const slideAnim = useRef(new Animated.Value(20)).current;
     const searchTimer = useRef(null);
     const scrollRef = useRef(null);
+    const requestSeqRef = useRef(0);
     const stateRef = useRef({
         search: '',
         status: '',
@@ -115,17 +113,39 @@ export default function EmiScreen({ navigation }) {
         setError('');
 
         try {
-            const res = await fetchEmis({
+            const reqId = ++requestSeqRef.current;
+            let activePage = targetPage;
+            let res = await fetchEmis({
                 search: searchText,
                 status,
                 month,
                 year,
-                page: targetPage,
+                page: activePage,
                 per_page: PER_PAGE,
             });
-            const list = Array.isArray(res?.data) ? res.data : [];
-            const meta = res?.meta || {};
+            if (reqId !== requestSeqRef.current) return;
+            let list = Array.isArray(res?.data) ? res.data : [];
+            let meta = res?.meta || {};
+            let resolvedLastPage = Number(meta.total_pages ?? meta.last_page ?? 1);
+
+            if (list.length === 0 && resolvedLastPage > 0 && activePage > resolvedLastPage) {
+                activePage = resolvedLastPage;
+                res = await fetchEmis({
+                    search: searchText,
+                    status,
+                    month,
+                    year,
+                    page: activePage,
+                    per_page: PER_PAGE,
+                });
+                if (reqId !== requestSeqRef.current) return;
+                list = Array.isArray(res?.data) ? res.data : [];
+                meta = res?.meta || {};
+                resolvedLastPage = Number(meta.total_pages ?? meta.last_page ?? 1);
+            }
+
             const total = Number(meta.total ?? list.length);
+            const resolvedPage = Number(meta.current_page ?? meta.page ?? activePage);
 
             setEmis(list);
             setTotalCount(total);
@@ -134,9 +154,10 @@ export default function EmiScreen({ navigation }) {
                 pending: Number(res?.pending_emi ?? 0),
                 paid: Number(res?.paid_emi ?? 0),
             });
-            setPage(Number(meta.current_page ?? meta.page ?? targetPage));
-            setLastPage(Number(meta.total_pages ?? meta.last_page ?? 1));
+            setPage(resolvedPage);
+            setLastPage(resolvedLastPage);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

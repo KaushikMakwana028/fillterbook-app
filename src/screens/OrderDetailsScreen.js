@@ -35,11 +35,8 @@ const formatOrderDate = (dateStr) => {
 };
 
 const formatRupees = (amount) => {
-    const num = Number(amount || 0);
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    const rounded = Math.round(Number(amount || 0));
+    return `₹${rounded.toLocaleString('en-IN')}`;
 };
 
 export default function OrderDetailsScreen({ route, navigation }) {
@@ -84,6 +81,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
                 setOrder(res.data);
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -141,6 +139,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
             await updateServiceStatus(serviceId, 1);
             await loadOrder(false);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -158,6 +157,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
             await updateEmiStatus(emiId, 1);
             await loadOrder(false);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -190,6 +190,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
                             await deleteOrder(orderId);
                             navigation.goBack();
                         } catch (err) {
+                            if (err?.isStaleSession) return;
                             if (err?.status === 401) {
                                 await clearSession();
                                 return;

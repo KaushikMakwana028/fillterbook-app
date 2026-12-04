@@ -32,11 +32,8 @@ const formatAmcDate = (dateStr) => {
 };
 
 const formatRupees = (amount) => {
-    const num = Number(amount || 0);
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    const rounded = Math.round(Number(amount || 0));
+    return `₹${rounded.toLocaleString('en-IN')}`;
 };
 
 const diffDays = (startStr, endStr) => {
@@ -82,6 +79,7 @@ export default function AmcDetailsScreen({ route, navigation }) {
                 setAmc(res.data);
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -137,6 +135,7 @@ export default function AmcDetailsScreen({ route, navigation }) {
                             await deleteAmc(amcId);
                             navigation.goBack();
                         } catch (err) {
+                            if (err?.isStaleSession) return;
                             if (err?.status === 401) {
                                 await clearSession();
                                 return;

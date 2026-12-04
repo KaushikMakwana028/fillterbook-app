@@ -141,11 +141,8 @@ const formatDate = (dateStr) => {
 };
 
 const formatRupees = (amount) => {
-    const num = Number(amount || 0);
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    const rounded = Math.round(Number(amount || 0));
+    return `₹${rounded.toLocaleString('en-IN')}`;
 };
 
 export default function EmiDetailsScreen({ route, navigation }) {
@@ -184,6 +181,7 @@ export default function EmiDetailsScreen({ route, navigation }) {
                 setEmi(res.data);
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -231,6 +229,7 @@ export default function EmiDetailsScreen({ route, navigation }) {
             }
             return true;
         } catch (err) {
+            if (err?.isStaleSession) return false;
             if (err?.status === 401) {
                 await clearSession();
                 return false;

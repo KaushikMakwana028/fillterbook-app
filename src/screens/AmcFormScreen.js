@@ -71,6 +71,7 @@ export default function AmcFormScreen({ route, navigation }) {
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
     const searchTimer = useRef(null);
+    const customerSearchSeqRef = useRef(0);
 
     useEffect(() => {
         Animated.parallel([
@@ -88,21 +89,28 @@ export default function AmcFormScreen({ route, navigation }) {
         if (searchTimer.current) clearTimeout(searchTimer.current);
 
         if (!text.trim()) {
+            customerSearchSeqRef.current += 1;
+            setSearchingCustomers(false);
             setCustomerResults([]);
             return;
         }
 
+        const reqId = ++customerSearchSeqRef.current;
         searchTimer.current = setTimeout(async () => {
             setSearchingCustomers(true);
             try {
                 const res = await searchCustomersWithProducts(text);
+                if (reqId !== customerSearchSeqRef.current) return;
                 setCustomerResults(Array.isArray(res?.data) ? res.data : []);
             } catch (err) {
+                if (err?.isStaleSession || reqId !== customerSearchSeqRef.current) return;
                 if (err?.status === 401) {
                     await clearSession();
                 }
             } finally {
-                setSearchingCustomers(false);
+                if (reqId === customerSearchSeqRef.current) {
+                    setSearchingCustomers(false);
+                }
             }
         }, 300);
     };
@@ -200,6 +208,7 @@ export default function AmcFormScreen({ route, navigation }) {
                 ]);
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

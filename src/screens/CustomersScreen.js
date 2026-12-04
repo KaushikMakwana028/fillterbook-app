@@ -42,6 +42,7 @@ export default function CustomersScreen({ navigation }) {
     const slideAnim = useRef(new Animated.Value(20)).current;
     const searchTimer = useRef(null);
     const scrollRef = useRef(null);
+    const requestSeqRef = useRef(0);
     const stateRef = useRef({ search: '', page: 1, hasItems: false });
     stateRef.current = { search, page, hasItems: customers.length > 0 };
 
@@ -68,20 +69,40 @@ export default function CustomersScreen({ navigation }) {
         setError('');
 
         try {
-            const res = await fetchCustomers({
+            const reqId = ++requestSeqRef.current;
+            let activePage = targetPage;
+            let res = await fetchCustomers({
                 search: searchText,
-                page: targetPage,
+                page: activePage,
                 per_page: PER_PAGE,
             });
-            const list = Array.isArray(res?.data) ? res.data : [];
-            const meta = res?.meta || {};
+            if (reqId !== requestSeqRef.current) return;
+            let list = Array.isArray(res?.data) ? res.data : [];
+            let meta = res?.meta || {};
+            let resolvedLastPage = Number(meta.last_page ?? 1);
+
+            if (list.length === 0 && resolvedLastPage > 0 && activePage > resolvedLastPage) {
+                activePage = resolvedLastPage;
+                res = await fetchCustomers({
+                    search: searchText,
+                    page: activePage,
+                    per_page: PER_PAGE,
+                });
+                if (reqId !== requestSeqRef.current) return;
+                list = Array.isArray(res?.data) ? res.data : [];
+                meta = res?.meta || {};
+                resolvedLastPage = Number(meta.last_page ?? 1);
+            }
+
             const total = Number(res?.total ?? meta.total ?? list.length);
+            const resolvedPage = Number(meta.page ?? activePage);
 
             setCustomers(list);
             setTotalCount(total);
-            setPage(Number(meta.page ?? targetPage));
-            setLastPage(Number(meta.last_page ?? 1));
+            setPage(resolvedPage);
+            setLastPage(resolvedLastPage);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

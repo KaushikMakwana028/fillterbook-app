@@ -176,6 +176,7 @@ export default function ServiceDetailsScreen({ route, navigation }) {
                 setService(res.data);
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -218,6 +219,7 @@ export default function ServiceDetailsScreen({ route, navigation }) {
             }
             return true;
         } catch (err) {
+            if (err?.isStaleSession) return false;
             if (err?.status === 401) {
                 await clearSession();
                 return false;

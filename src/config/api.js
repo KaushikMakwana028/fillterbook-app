@@ -5,8 +5,20 @@ export const API_BASE_URL = 'https://filterbook.visiontechnolabs.com/api';
 export const TOKEN_KEY = '@filterbook_token';
 export const USER_KEY = '@filterbook_user';
 
+let sessionEpoch = 0;
+
+export function getSessionEpoch() {
+    return sessionEpoch;
+}
+
+export function bumpSessionEpoch() {
+    sessionEpoch += 1;
+    return sessionEpoch;
+}
+
 export const API_ENDPOINTS = {
     // Auth
+    LOGIN: '/login',
     LOGIN_SEND_OTP: '/login/send-otp',
     LOGIN_VERIFY_OTP: '/login/verify-otp',
     REGISTER_SEND_OTP: '/register/send-otp',
@@ -76,6 +88,13 @@ export const API_ENDPOINTS = {
     NOTIFICATION_READ: '/read_notification',
     NOTIFICATION_READ_ALL: '/read_all_notifications',
     NOTIFICATION_DELETE: '/delete_notification',
+
+    // Plans & Payments
+    PLAN_LIST: '/get_plan',
+    PLAN_CHECK: '/check_plan',
+    PLAN_BUY: '/buy_plan',
+    PLAN_VERIFY: '/callback_plan',
+    PLAN_FAILED: '/plan/failed',
 };
 
 export async function apiRequest(endpoint, { method = 'GET', body = null, auth = false } = {}) {
@@ -83,11 +102,14 @@ export async function apiRequest(endpoint, { method = 'GET', body = null, auth =
         Accept: 'application/json',
     };
 
+    const startEpoch = sessionEpoch;
+    let startToken = null;
+
     if (auth) {
         try {
-            const token = await AsyncStorage.getItem(TOKEN_KEY);
-            if (token) {
-                headers.Authorization = `Bearer ${token}`;
+            startToken = await AsyncStorage.getItem(TOKEN_KEY);
+            if (startToken) {
+                headers.Authorization = `Bearer ${startToken}`;
             }
         } catch {
             // Ignore storage read error
@@ -106,6 +128,21 @@ export async function apiRequest(endpoint, { method = 'GET', body = null, auth =
 
     const response = await fetch(`${API_BASE_URL}${endpoint}`, options);
     const text = await response.text();
+
+    if (auth) {
+        let currentToken = null;
+        try {
+            currentToken = await AsyncStorage.getItem(TOKEN_KEY);
+        } catch {
+            // Ignore storage read error
+        }
+        if (sessionEpoch !== startEpoch || currentToken !== startToken) {
+            const staleError = new Error('Session changed while request was in flight.');
+            staleError.status = 0;
+            staleError.isStaleSession = true;
+            throw staleError;
+        }
+    }
 
     let data = null;
     try {

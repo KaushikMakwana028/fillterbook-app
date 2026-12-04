@@ -36,11 +36,8 @@ const formatAmcDate = (dateStr) => {
 };
 
 const formatRupees = (amount) => {
-    const num = Number(amount || 0);
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    const rounded = Math.round(Number(amount || 0));
+    return `₹${rounded.toLocaleString('en-IN')}`;
 };
 
 export default function AmcContractsScreen({ navigation }) {
@@ -61,6 +58,8 @@ export default function AmcContractsScreen({ navigation }) {
     const slideAnim = useRef(new Animated.Value(20)).current;
     const searchTimer = useRef(null);
     const scrollRef = useRef(null);
+    const requestSeqRef = useRef(0);
+    const resetPageOnFocusRef = useRef(false);
     const stateRef = useRef({ search: '', page: 1, hasItems: false });
     stateRef.current = { search, page, hasItems: contracts.length > 0 };
 
@@ -87,20 +86,40 @@ export default function AmcContractsScreen({ navigation }) {
         setError('');
 
         try {
-            const res = await fetchAmcs({
+            const reqId = ++requestSeqRef.current;
+            let activePage = targetPage;
+            let res = await fetchAmcs({
                 search: searchText,
-                page: targetPage,
+                page: activePage,
                 per_page: PER_PAGE,
             });
-            const list = Array.isArray(res?.data) ? res.data : [];
-            const meta = res?.meta || {};
+            if (reqId !== requestSeqRef.current) return;
+            let list = Array.isArray(res?.data) ? res.data : [];
+            let meta = res?.meta || {};
+            let resolvedLastPage = Number(meta.last_page ?? 1);
+
+            if (list.length === 0 && resolvedLastPage > 0 && activePage > resolvedLastPage) {
+                activePage = resolvedLastPage;
+                res = await fetchAmcs({
+                    search: searchText,
+                    page: activePage,
+                    per_page: PER_PAGE,
+                });
+                if (reqId !== requestSeqRef.current) return;
+                list = Array.isArray(res?.data) ? res.data : [];
+                meta = res?.meta || {};
+                resolvedLastPage = Number(meta.last_page ?? 1);
+            }
+
             const total = Number(meta.total ?? res?.total_amc ?? list.length);
+            const resolvedPage = Number(meta.page ?? activePage);
 
             setContracts(list);
             setTotalCount(total);
-            setPage(Number(meta.page ?? targetPage));
-            setLastPage(Number(meta.last_page ?? 1));
+            setPage(resolvedPage);
+            setLastPage(resolvedLastPage);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -115,6 +134,12 @@ export default function AmcContractsScreen({ navigation }) {
 
     useFocusEffect(
         useCallback(() => {
+            if (resetPageOnFocusRef.current) {
+                resetPageOnFocusRef.current = false;
+                setPage(1);
+                loadAmcs({ targetPage: 1 });
+                return;
+            }
             loadAmcs();
         }, [loadAmcs])
     );
@@ -303,7 +328,10 @@ export default function AmcContractsScreen({ navigation }) {
             <TouchableOpacity
                 activeOpacity={0.85}
                 style={styles.fab}
-                onPress={() => navigation.navigate('AmcForm', { mode: 'add' })}
+                onPress={() => {
+                    resetPageOnFocusRef.current = true;
+                    navigation.navigate('AmcForm', { mode: 'add' });
+                }}
             >
                 <Ionicons name="add" size={28} color={colors.white} />
             </TouchableOpacity>

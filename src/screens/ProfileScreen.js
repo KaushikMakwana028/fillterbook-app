@@ -18,6 +18,7 @@ import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { fetchProfile } from '../services/profileService';
+import { checkPlanStatus } from '../services/planService';
 
 // Reusable Row Component
 const MenuRow = ({ icon, label, value, onPress, isDestructive, isLast }) => (
@@ -41,6 +42,7 @@ export default function ProfileScreen({ navigation }) {
     const insets = useSafeAreaInsets();
     const { user: authUser, logout, deleteAccount, updateUser, clearSession } = useAuth();
     const [loggingOut, setLoggingOut] = useState(false);
+    const [planStatus, setPlanStatus] = useState(null);
 
     const user = {
         name: authUser?.name || authUser?.store_name || 'User',
@@ -62,12 +64,19 @@ export default function ProfileScreen({ navigation }) {
 
     const loadProfile = useCallback(async () => {
         try {
-            const res = await fetchProfile();
+            const [res, planRes] = await Promise.all([
+                fetchProfile(),
+                checkPlanStatus().catch(() => null),
+            ]);
             const profile = res?.data;
             if (profile) {
                 await updateUser(profile);
             }
+            if (planRes?.plan_status) {
+                setPlanStatus(planRes.plan_status);
+            }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -141,6 +150,18 @@ export default function ProfileScreen({ navigation }) {
                         icon="person-outline"
                         label="Manage Profile"
                         onPress={() => navigation.navigate('ManageProfile')}
+                    />
+                    <MenuRow
+                        icon="sparkles-outline"
+                        label="Subscription Plans"
+                        value={
+                            planStatus
+                                ? planStatus.is_expired
+                                    ? `${planStatus.plan_name || 'Plan'} • Expired`
+                                    : `${planStatus.plan_name || 'Plan'} • ${planStatus.days_left ?? 0}d left`
+                                : 'View plans & Razorpay billing'
+                        }
+                        onPress={() => navigation.navigate('Plans')}
                     />
                     <MenuRow
                         icon="people-outline"

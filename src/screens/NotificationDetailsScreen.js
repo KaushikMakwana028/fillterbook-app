@@ -3,6 +3,7 @@ import {
     ActivityIndicator,
     Alert,
     Animated,
+    Image,
     ScrollView,
     StyleSheet,
     Text,
@@ -48,6 +49,7 @@ export default function NotificationDetailsScreen({ route, navigation }) {
                 setNotification((prev) => (prev ? { ...prev, is_read: 1 } : prev));
             })
             .catch(async (err) => {
+                if (err?.isStaleSession) return;
                 if (err?.status === 401) {
                     await clearSession();
                 }
@@ -89,6 +91,7 @@ export default function NotificationDetailsScreen({ route, navigation }) {
             await deleteNotification(notification.id);
             navigation.goBack();
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -115,7 +118,12 @@ export default function NotificationDetailsScreen({ route, navigation }) {
                         <Ionicons name="arrow-back" size={18} color={colors.white} />
                         <Text style={styles.backBtnText}>Back to Notifications</Text>
                     </TouchableOpacity>
-                    <Text style={styles.headerTitle}>Message Details</Text>
+                    <View style={styles.headerTitleRow}>
+                        <View style={styles.headerLogoWrap}>
+                            <Image source={require('../../assets/logo.png')} style={styles.headerLogo} />
+                        </View>
+                        <Text style={styles.headerTitle}>Message Details</Text>
+                    </View>
                 </LinearGradient>
             </Animated.View>
 
@@ -228,6 +236,26 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontFamily: fonts.semiBold,
         marginLeft: 6,
+    },
+    headerTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    headerLogoWrap: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        backgroundColor: colors.white,
+        padding: 2,
+        marginRight: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerLogo: {
+        width: '100%',
+        height: '100%',
+        borderRadius: 8,
+        resizeMode: 'contain',
     },
     headerTitle: {
         color: colors.white,

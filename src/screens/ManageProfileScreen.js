@@ -55,15 +55,6 @@ export default function ManageProfileScreen({ navigation }) {
 
     const loadProfile = useCallback(async () => {
         try {
-            if (authUser) {
-                const mapped = mapProfileToForm(authUser);
-                setForm(mapped);
-                setInitialForm(mapped);
-                if (typeof authUser.is_active === 'boolean') {
-                    setIsActive(authUser.is_active);
-                }
-            }
-
             const res = await fetchProfile();
             const profile = res?.data;
             if (profile) {
@@ -74,13 +65,14 @@ export default function ManageProfileScreen({ navigation }) {
                 await updateUser(profile);
             }
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
             }
             console.warn('ManageProfile load error:', err?.message || err);
         }
-    }, [authUser, clearSession, updateUser]);
+    }, [clearSession, updateUser]);
 
     useFocusEffect(
         useCallback(() => {
@@ -125,6 +117,7 @@ export default function ManageProfileScreen({ navigation }) {
                 { text: 'OK', onPress: () => navigation.goBack() },
             ]);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

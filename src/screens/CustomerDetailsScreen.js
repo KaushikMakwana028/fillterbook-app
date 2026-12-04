@@ -39,11 +39,8 @@ const formatOrderDate = (dateStr) => {
 };
 
 const formatRupees = (amount) => {
-    const num = Number(amount || 0);
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    const rounded = Math.round(Number(amount || 0));
+    return `₹${rounded.toLocaleString('en-IN')}`;
 };
 
 export default function CustomerDetailsScreen({ route, navigation }) {
@@ -67,6 +64,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(20)).current;
+    const hasLoadedRef = useRef(false);
 
     useEffect(() => {
         Animated.parallel([
@@ -81,7 +79,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             return;
         }
         if (isRefresh) setRefreshing(true);
-        else if (orders.length === 0) setLoading(true);
+        else if (!hasLoadedRef.current) setLoading(true);
 
         try {
             const res = await fetchCustomerDetails(customerId, { page: 1, per_page: 50 });
@@ -92,7 +90,9 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             setOrders(list);
             setOrdersTotal(Number(res?.orders_meta?.total ?? list.length ?? res?.data?.total_orders ?? 0));
             setTotalSpent(Number(res?.total_spent ?? 0));
+            hasLoadedRef.current = true;
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -102,7 +102,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             setLoading(false);
             setRefreshing(false);
         }
-    }, [clearSession, customerId, orders.length]);
+    }, [clearSession, customerId]);
 
     useFocusEffect(
         useCallback(() => {
@@ -141,6 +141,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
     };
 
     const handleSaveEdit = async () => {
+        if (saving) return;
         if (!editForm.name.trim() || editForm.mobile.replace(/\D/g, '').length < 10) {
             Alert.alert('Validation', 'Please enter a valid customer name and 10-digit mobile number.');
             return;
@@ -156,6 +157,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             setEditVisible(false);
             Alert.alert('Updated', res?.message || 'Customer updated successfully.');
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -194,6 +196,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                             await deleteCustomer(customerId);
                             navigation.goBack();
                         } catch (err) {
+                            if (err?.isStaleSession) return;
                             if (err?.status === 401) {
                                 await clearSession();
                                 return;

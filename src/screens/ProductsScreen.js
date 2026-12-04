@@ -27,13 +27,10 @@ const ICON_COLORS = ['#3B82F6', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899', '#14
 const PER_PAGE = 10;
 
 const formatPrice = (value) => {
-    if (value === null || value === undefined || value === '') return '₹0.00';
+    if (value === null || value === undefined || value === '') return '₹0';
     const num = Number(value);
-    if (Number.isNaN(num)) return '₹0.00';
-    return `₹${num.toLocaleString('en-IN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
+    if (Number.isNaN(num)) return '₹0';
+    return `₹${Math.round(num).toLocaleString('en-IN')}`;
 };
 
 const getStockStatus = (qty) => {
@@ -79,6 +76,7 @@ export default function ProductsScreen({ navigation }) {
     const slideAnim = useRef(new Animated.Value(20)).current;
     const searchTimer = useRef(null);
     const scrollRef = useRef(null);
+    const requestSeqRef = useRef(0);
     const stateRef = useRef({ search: '', page: 1, hasItems: false });
     stateRef.current = { search, page, hasItems: products.length > 0 };
 
@@ -105,20 +103,40 @@ export default function ProductsScreen({ navigation }) {
         setError('');
 
         try {
-            const res = await fetchProducts({
+            const reqId = ++requestSeqRef.current;
+            let activePage = targetPage;
+            let res = await fetchProducts({
                 search: searchText,
-                page: targetPage,
+                page: activePage,
                 per_page: PER_PAGE,
             });
-            const list = Array.isArray(res?.data) ? res.data : [];
-            const meta = res?.meta || {};
+            if (reqId !== requestSeqRef.current) return;
+            let list = Array.isArray(res?.data) ? res.data : [];
+            let meta = res?.meta || {};
+            let resolvedLastPage = Number(meta.last_page ?? 1);
+
+            if (list.length === 0 && resolvedLastPage > 0 && activePage > resolvedLastPage) {
+                activePage = resolvedLastPage;
+                res = await fetchProducts({
+                    search: searchText,
+                    page: activePage,
+                    per_page: PER_PAGE,
+                });
+                if (reqId !== requestSeqRef.current) return;
+                list = Array.isArray(res?.data) ? res.data : [];
+                meta = res?.meta || {};
+                resolvedLastPage = Number(meta.last_page ?? 1);
+            }
+
             const total = Number(meta.total ?? list.length);
+            const resolvedPage = Number(meta.page ?? activePage);
 
             setProducts(list);
             setTotalCount(total);
-            setPage(Number(meta.page ?? targetPage));
-            setLastPage(Number(meta.last_page ?? 1));
+            setPage(resolvedPage);
+            setLastPage(resolvedLastPage);
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -176,6 +194,7 @@ export default function ProductsScreen({ navigation }) {
     };
 
     const handleAddProduct = async () => {
+        if (saving) return;
         if (!form.name.trim()) {
             Alert.alert('Required', 'Please enter a product name.');
             return;
@@ -192,9 +211,11 @@ export default function ProductsScreen({ navigation }) {
                 sell_price: form.sell_price.trim(),
             });
             setAddVisible(false);
+            setSearch('');
             Alert.alert('Added', res?.message || 'Product added successfully.');
-            loadProducts({ searchText: search, targetPage: 1, append: false });
+            loadProducts({ searchText: '', targetPage: 1 });
         } catch (err) {
+            if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { API_ENDPOINTS, apiRequest } from '../config/api';
+import { API_ENDPOINTS, TOKEN_KEY, USER_KEY, apiRequest, getSessionEpoch } from '../config/api';
 
 const DEVICE_ID_KEY = '@filterbook_device_id';
 const PUSH_TOKEN_KEY = '@filterbook_expo_push_token';
@@ -81,10 +81,35 @@ export async function getCachedPushToken() {
     }
 }
 
-export async function resetLastSeenNotificationId() {
+async function getActiveStoreId() {
+    try {
+        const [token, rawUser] = await Promise.all([
+            AsyncStorage.getItem(TOKEN_KEY),
+            AsyncStorage.getItem(USER_KEY),
+        ]);
+        if (!token || !rawUser) return 0;
+        const parsed = JSON.parse(rawUser);
+        return Number(parsed?.id || 0);
+    } catch {
+        return 0;
+    }
+}
+
+function getLastSeenKey(storeId) {
+    return `${LAST_SEEN_NOTIF_ID_KEY}_${Number(storeId || 0)}`;
+}
+
+export async function resetLastSeenNotificationId(storeId = 0) {
     remotePushRegistered = false;
     try {
-        await AsyncStorage.removeItem(LAST_SEEN_NOTIF_ID_KEY);
+        const keys = [LAST_SEEN_NOTIF_ID_KEY];
+        if (Number(storeId) > 0) {
+            keys.push(getLastSeenKey(storeId));
+        }
+        await AsyncStorage.multiRemove(keys);
+        if (Platform.OS !== 'web') {
+            await Notifications.dismissAllNotificationsAsync().catch(() => {});
+        }
     } catch {
         // Ignore storage errors
     }
@@ -183,7 +208,17 @@ export async function getDevicePushMetadata() {
 
 export async function registerDevicePushToken(explicitToken = '') {
     try {
+        const epochBefore = getSessionEpoch();
+        const storeIdBefore = await getActiveStoreId();
+        if (!storeIdBefore) {
+            remotePushRegistered = false;
+            return false;
+        }
+
         const meta = await getDevicePushMetadata();
+        if (getSessionEpoch() !== epochBefore) {
+            return false;
+        }
         const token = isValidExpoToken(explicitToken) ? explicitToken.trim() : meta.fcm_token;
 
         if (!isValidExpoToken(token)) {
@@ -204,11 +239,18 @@ export async function registerDevicePushToken(explicitToken = '') {
             },
             auth: true,
         });
+        const storeIdAfter = await getActiveStoreId();
+        if (getSessionEpoch() !== epochBefore || storeIdAfter !== storeIdBefore) {
+            remotePushRegistered = false;
+            return false;
+        }
         remotePushRegistered = true;
         return true;
     } catch (err) {
         remotePushRegistered = false;
-        console.warn('Device push token sync skipped:', err?.message || err);
+        if (!err?.isStaleSession) {
+            console.warn('Device push token sync skipped:', err?.message || err);
+        }
         return false;
     }
 }
@@ -234,17 +276,30 @@ export async function checkForNewNotifications({ notifyIfNew = true } = {}) {
     checkingNotifications = true;
 
     try {
+        const epochBefore = getSessionEpoch();
+        const storeIdBefore = await getActiveStoreId();
+        if (!storeIdBefore) {
+            return [];
+        }
+
         const res = await apiRequest(`${API_ENDPOINTS.NOTIFICATION_LIST}?status=unread&page=1&per_page=10`, {
             method: 'GET',
             auth: true,
         });
 
+        // Abort if user logged out or switched admin accounts while request was in flight
+        const storeIdAfter = await getActiveStoreId();
+        if (getSessionEpoch() !== epochBefore || !storeIdAfter || storeIdAfter !== storeIdBefore) {
+            return [];
+        }
+
         const list = Array.isArray(res?.data) ? res.data : [];
         const maxIdInList = list.reduce((max, item) => Math.max(max, Number(item?.id || 0)), 0);
-        const storedRaw = await AsyncStorage.getItem(LAST_SEEN_NOTIF_ID_KEY);
+        const scopedKey = getLastSeenKey(storeIdAfter);
+        const storedRaw = await AsyncStorage.getItem(scopedKey);
 
         if (storedRaw === null) {
-            await AsyncStorage.setItem(LAST_SEEN_NOTIF_ID_KEY, String(maxIdInList)).catch(() => {});
+            await AsyncStorage.setItem(scopedKey, String(maxIdInList)).catch(() => {});
             return [];
         }
 
@@ -258,7 +313,7 @@ export async function checkForNewNotifications({ notifyIfNew = true } = {}) {
         }
 
         const nextMaxId = Math.max(lastSeenId, ...newItems.map((item) => Number(item?.id || 0)));
-        await AsyncStorage.setItem(LAST_SEEN_NOTIF_ID_KEY, String(nextMaxId)).catch(() => {});
+        await AsyncStorage.setItem(scopedKey, String(nextMaxId)).catch(() => {});
 
         if (notifyIfNew && !remotePushRegistered) {
             const granted = await ensureNotificationPermissionsAndChannel();
@@ -292,36 +347,50 @@ export function resolveRouteFromPushData(data) {
     }
 
     const type = String(data.type || '').trim().toLowerCase();
+    const refId = Number(data.reference_id || 0);
 
-    if (type === 'complaint' && Number(data.complaint_id) > 0) {
+    const complaintId = Number(data.complaint_id || (type === 'complaint' ? refId : 0));
+    if (type === 'complaint' && complaintId > 0) {
         return {
             name: 'ComplaintDetails',
-            params: { complaintId: Number(data.complaint_id) },
+            params: { complaintId },
         };
     }
-    if (type === 'service' && Number(data.service_id) > 0) {
+
+    const serviceId = Number(data.service_id || (type === 'service' ? refId : 0));
+    if (type === 'service' && serviceId > 0) {
         return {
             name: 'ServiceDetails',
-            params: { serviceId: Number(data.service_id) },
+            params: { serviceId },
         };
     }
-    if (type === 'emi' && Number(data.emi_id) > 0) {
+
+    const emiId = Number(data.emi_id || (type === 'emi' ? refId : 0));
+    if (type === 'emi' && emiId > 0) {
         return {
             name: 'EmiDetails',
-            params: { emiId: Number(data.emi_id) },
+            params: { emiId },
         };
     }
-    if (type === 'order' && Number(data.order_id) > 0) {
+
+    const orderId = Number(data.order_id || (type === 'order' ? refId : 0));
+    if (type === 'order' && orderId > 0) {
         return {
             name: 'OrderDetails',
-            params: { orderId: Number(data.order_id) },
+            params: { orderId },
         };
     }
-    if (type === 'amc' && Number(data.amc_id) > 0) {
+
+    const amcId = Number(data.amc_id || (type === 'amc' ? refId : 0));
+    if (type === 'amc' && amcId > 0) {
         return {
             name: 'AmcDetails',
-            params: { amcId: Number(data.amc_id) },
+            params: { amcId },
         };
+    }
+
+    if (type === 'plan' || data.action === 'buy_plan') {
+        return { name: 'Plans' };
     }
 
     return { name: 'Notifications' };
