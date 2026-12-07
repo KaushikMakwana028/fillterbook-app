@@ -19,7 +19,13 @@ import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { fetchDashboard } from '../services/homeService';
-import { subscribeToNewNotificationAlerts } from '../services/pushNotificationHelper';
+import {
+    canUseRemotePush,
+    ensureNotificationPermissionsAndChannel,
+    isRemotePushRegistered,
+    registerDevicePushToken,
+    subscribeToNewNotificationAlerts,
+} from '../services/pushNotificationHelper';
 
 const { width } = Dimensions.get('window');
 const CARD_MARGIN = 10;
@@ -102,6 +108,7 @@ export default function HomeScreen({ navigation }) {
     const [selectedBar, setSelectedBar] = useState(0);
     const [dashboard, setDashboard] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
+    const requestedPermissionUserRef = useRef(0);
 
     // Animation values
     const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -175,7 +182,36 @@ export default function HomeScreen({ navigation }) {
     useFocusEffect(
         useCallback(() => {
             loadDashboard(false);
-        }, [loadDashboard])
+
+            const currentUserId = Number(authUser?.id || 0);
+            if (!currentUserId) {
+                return undefined;
+            }
+            if (requestedPermissionUserRef.current === currentUserId) {
+                if (canUseRemotePush() && !isRemotePushRegistered()) {
+                    registerDevicePushToken('', { requestPermission: false });
+                }
+                return undefined;
+            }
+            let cancelled = false;
+            const timerId = setTimeout(async () => {
+                if (cancelled) return;
+                requestedPermissionUserRef.current = currentUserId;
+                try {
+                    const granted = await ensureNotificationPermissionsAndChannel({ promptIfMissing: true });
+                    if (!cancelled && granted && canUseRemotePush()) {
+                        await registerDevicePushToken('', { requestPermission: false });
+                    }
+                } catch {
+                    // Never crash HomeScreen on permission prompt failure
+                }
+            }, 300);
+
+            return () => {
+                cancelled = true;
+                clearTimeout(timerId);
+            };
+        }, [authUser?.id, loadDashboard])
     );
 
     useEffect(() => {

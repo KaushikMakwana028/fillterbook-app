@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     Animated,
     Image,
     RefreshControl,
@@ -19,9 +18,14 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import PaginationBar from '../components/PaginationBar';
-import { resolveRouteFromPushData, subscribeToNewNotificationAlerts } from '../services/pushNotificationHelper';
+import {
+    resolveRouteFromPushData,
+    runPushDiagnosticsAndSelfTest,
+    subscribeToNewNotificationAlerts,
+} from '../services/pushNotificationHelper';
 import {
     deleteNotification,
     fetchNotifications,
@@ -54,6 +58,7 @@ export default function NotificationsScreen({ navigation }) {
     const [refreshing, setRefreshing] = useState(false);
     const [loadingPage, setLoadingPage] = useState(false);
     const [markingAll, setMarkingAll] = useState(false);
+    const [checkingPush, setCheckingPush] = useState(false);
     const [deletingId, setDeletingId] = useState(null);
     const [error, setError] = useState('');
 
@@ -200,12 +205,30 @@ export default function NotificationsScreen({ navigation }) {
             notification_id: item?.id,
         });
 
-        if (target?.name && target.name !== 'Notifications' && target.params) {
-            navigation.navigate(target.name, target.params);
+        if (target?.name && target.name !== 'Notifications') {
+            navigation.navigate(target.name, target.params || undefined);
             return;
         }
 
         navigation.navigate('NotificationDetails', { notification: nextItem });
+    };
+
+    const handleCheckPushDiagnostics = async () => {
+        if (checkingPush) return;
+        setCheckingPush(true);
+        try {
+            const report = await runPushDiagnosticsAndSelfTest();
+            appAlert(
+                report.ok ? 'Push Notifications Healthy' : 'Push Diagnostic Report',
+                report.summary,
+                null,
+                { type: report.ok ? 'success' : 'warning' }
+            );
+        } catch (err) {
+            appAlert('Diagnostics Failed', err?.message || 'Unable to run push diagnostics.', null, { type: 'error' });
+        } finally {
+            setCheckingPush(false);
+        }
     };
 
     const handleMarkAllRead = async () => {
@@ -225,14 +248,14 @@ export default function NotificationsScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to mark notifications as read.');
+            appAlert('Error', err?.message || 'Unable to mark notifications as read.');
         } finally {
             setMarkingAll(false);
         }
     };
 
     const confirmDelete = (item) => {
-        Alert.alert(
+        appAlert(
             'Delete Notification',
             'Remove this notification from your inbox?',
             [
@@ -262,7 +285,7 @@ export default function NotificationsScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to delete notification.');
+            appAlert('Error', err?.message || 'Unable to delete notification.');
         } finally {
             setDeletingId(null);
         }
@@ -285,27 +308,45 @@ export default function NotificationsScreen({ navigation }) {
                             <Ionicons name="arrow-back" size={20} color={colors.white} />
                         </TouchableOpacity>
 
-                        {unreadCount > 0 ? (
+                        <View style={styles.headerActionsRow}>
                             <TouchableOpacity
                                 activeOpacity={0.8}
-                                style={styles.markAllBtn}
-                                onPress={handleMarkAllRead}
-                                disabled={markingAll}
+                                style={styles.diagBtn}
+                                onPress={handleCheckPushDiagnostics}
+                                disabled={checkingPush}
                             >
-                                {markingAll ? (
+                                {checkingPush ? (
                                     <ActivityIndicator size="small" color={colors.white} />
                                 ) : (
                                     <>
-                                        <Ionicons name="checkmark-done-outline" size={16} color={colors.white} />
-                                        <Text style={styles.markAllText}>Mark all read</Text>
+                                        <Ionicons name="pulse-outline" size={15} color={colors.white} />
+                                        <Text style={styles.markAllText}>Test Push</Text>
                                     </>
                                 )}
                             </TouchableOpacity>
-                        ) : (
-                            <View style={styles.bellIconWrap}>
-                                <Ionicons name="notifications-outline" size={21} color={colors.white} />
-                            </View>
-                        )}
+
+                            {unreadCount > 0 ? (
+                                <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    style={styles.markAllBtn}
+                                    onPress={handleMarkAllRead}
+                                    disabled={markingAll}
+                                >
+                                    {markingAll ? (
+                                        <ActivityIndicator size="small" color={colors.white} />
+                                    ) : (
+                                        <>
+                                            <Ionicons name="checkmark-done-outline" size={16} color={colors.white} />
+                                            <Text style={styles.markAllText}>Mark all read</Text>
+                                        </>
+                                    )}
+                                </TouchableOpacity>
+                            ) : (
+                                <View style={styles.bellIconWrap}>
+                                    <Ionicons name="notifications-outline" size={21} color={colors.white} />
+                                </View>
+                            )}
+                        </View>
                     </View>
 
                     <View style={styles.titleRow}>
@@ -519,6 +560,22 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.2)',
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    headerActionsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    diagBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        paddingVertical: 7,
+        paddingHorizontal: 11,
+        borderRadius: 20,
+        backgroundColor: 'rgba(255,255,255,0.18)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
     },
     markAllBtn: {
         flexDirection: 'row',

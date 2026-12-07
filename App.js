@@ -16,13 +16,17 @@ import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 
 import BottomBar from './src/components/BottomBar';
+import { AlertProvider, appAlert } from './src/context/AlertContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { markNotificationRead } from './src/services/notificationService';
+import { reconcileStoredPendingPlanOrder } from './src/services/planService';
 import {
   canUseRemotePush,
   checkForNewNotifications,
-  ensureNotificationPermissionsAndChannel,
+  ensureAndroidChannel,
+  isRemotePushRegistered,
   isValidExpoToken,
+  markRemoteNotificationDelivered,
   registerDevicePushToken,
   resolveRouteFromPushData,
 } from './src/services/pushNotificationHelper';
@@ -54,6 +58,10 @@ import ProductDetailsScreen from './src/screens/ProductDetailsScreen';
 import EmiScreen from './src/screens/EmiScreen';
 import EmiDetailsScreen from './src/screens/EmiDetailsScreen';
 import PlansScreen from './src/screens/PlansScreen';
+import ContactUsScreen from './src/screens/ContactUsScreen';
+import AboutUsScreen from './src/screens/AboutUsScreen';
+import DeleteAccountScreen from './src/screens/DeleteAccountScreen';
+import PlanExpiredScreen from './src/screens/PlanExpiredScreen';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -85,7 +93,7 @@ function AppNavigator() {
     Urbanist_700Bold,
     Urbanist_800ExtraBold,
   });
-  const { isAuthenticated, authLoading, user } = useAuth();
+  const { isAuthenticated, authLoading, user, planExpired, refreshPlanStatus, setPlanStatus } = useAuth();
   const activeUserId = Number(user?.id || 0);
   const pendingPushTarget = useRef(null);
   const handledNotifIds = useRef(new Set());
@@ -120,6 +128,7 @@ function AppNavigator() {
     }
 
     const data = response?.notification?.request?.content?.data || {};
+    markRemoteNotificationDelivered(data);
     const target = resolveRouteFromPushData(data);
     pendingPushTarget.current = {
       ...target,
@@ -136,8 +145,13 @@ function AppNavigator() {
     }
   }, [fontsLoaded, authLoading]);
 
-  // Listen to background & closed-app notification taps immediately on mount
+  // Listen to foreground incoming notifications & background/closed-app notification taps immediately on mount
   useEffect(() => {
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      const data = notification?.request?.content?.data || {};
+      markRemoteNotificationDelivered(data);
+    });
+
     const responseSub = Notifications.addNotificationResponseReceivedListener(
       handleNotificationResponse
     );
@@ -151,6 +165,7 @@ function AppNavigator() {
       .catch(() => {});
 
     return () => {
+      receivedSub.remove();
       responseSub.remove();
     };
   }, [handleNotificationResponse]);
@@ -179,6 +194,47 @@ function AppNavigator() {
     handledNotifIds.current.clear();
   }, [activeUserId]);
 
+  // Handle low-RAM cold restart recovery after Razorpay / UPI payment
+  useEffect(() => {
+    if (authLoading || !isAuthenticated || !fontsLoaded) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    (async () => {
+      const recovered = await reconcileStoredPendingPlanOrder();
+      if (cancelled || !recovered?.activated) return;
+
+      const syncedStatus = recovered?.syncRes?.data?.plan_status || recovered?.syncRes?.data?.plan_summary || null;
+      if (syncedStatus) {
+        setPlanStatus?.(syncedStatus);
+      } else {
+        await refreshPlanStatus?.();
+      }
+
+      appAlert(
+        'Payment Successful',
+        `Your ${recovered?.pending?.planName || 'Subscription Plan'} payment was confirmed and your plan is now active.`,
+        [
+          { text: 'OK', style: 'cancel' },
+          {
+            text: 'View Plan',
+            onPress: () => {
+              if (navigationRef.isReady()) {
+                navigationRef.navigate('Plans');
+              }
+            },
+          },
+        ],
+        { type: 'success' }
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, isAuthenticated, activeUserId, fontsLoaded, refreshPlanStatus, setPlanStatus]);
+
   // Register push token (awaited first) and check unread notifications after login / app start
   useEffect(() => {
     if (authLoading || !isAuthenticated) {
@@ -192,23 +248,29 @@ function AppNavigator() {
 
     const initNotifications = async () => {
       try {
-        await ensureNotificationPermissionsAndChannel();
+        await ensureAndroidChannel();
         if (cancelled) return;
 
         if (canUseRemotePush()) {
-          await registerDevicePushToken();
+          // Do not trigger OS permission popup before HomeScreen renders; sync token silently if already granted
+          const registered = await registerDevicePushToken('', { requestPermission: false });
+          if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            console.log('[NOTIF_FLOW][APP_INIT] silent registerDevicePushToken result:', { activeUserId, registered });
+          }
           if (cancelled) return;
 
           try {
             tokenSub = Notifications.addPushTokenListener((pushToken) => {
               const nextToken = typeof pushToken?.data === 'string' ? pushToken.data : '';
               if (isValidExpoToken(nextToken)) {
-                registerDevicePushToken(nextToken);
+                registerDevicePushToken(nextToken, { requestPermission: false });
               }
             });
           } catch {
             // Ignore remote push listener registration on unsupported runtimes (e.g., Expo Go Android)
           }
+        } else if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.log('[NOTIF_FLOW][APP_INIT] Remote push unavailable on this runtime; relying on foreground poll fallback');
         }
 
         if (cancelled) return;
@@ -223,6 +285,10 @@ function AppNavigator() {
 
         appStateSub = AppState.addEventListener('change', (nextState) => {
           if (nextState === 'active') {
+            refreshPlanStatus?.();
+            if (canUseRemotePush() && !isRemotePushRegistered()) {
+              registerDevicePushToken('', { requestPermission: false });
+            }
             checkForNewNotifications({ notifyIfNew: true });
           }
         });
@@ -255,32 +321,46 @@ function AppNavigator() {
       onReady={flushPendingPushNavigation}
     >
       <Stack.Navigator
-        key={isAuthenticated ? `auth-${activeUserId}` : 'guest'}
+        key={isAuthenticated ? `auth-${activeUserId}-${planExpired ? 'expired' : 'active'}` : 'guest'}
         screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
       >
         {isAuthenticated ? (
-          <>
-            {/* Main App Stack */}
-            <Stack.Screen name="Main" component={MainTabs} />
-            <Stack.Screen name="ServiceDetails" component={ServiceDetailsScreen} />
-            <Stack.Screen name="OrderDetails" component={OrderDetailsScreen} />
-            <Stack.Screen name="OrderForm" component={OrderFormScreen} />
-            <Stack.Screen name="AmcDetails" component={AmcDetailsScreen} />
-            <Stack.Screen name="AmcForm" component={AmcFormScreen} />
-            <Stack.Screen name="ManageProfile" component={ManageProfileScreen} />
-            <Stack.Screen name="Customers" component={CustomersScreen} />
-            <Stack.Screen name="CustomerDetails" component={CustomerDetailsScreen} />
-            <Stack.Screen name="Products" component={ProductsScreen} />
-            <Stack.Screen name="ProductDetails" component={ProductDetailsScreen} />
-            <Stack.Screen name="Emi" component={EmiScreen} />
-            <Stack.Screen name="EmiDetails" component={EmiDetailsScreen} />
-            <Stack.Screen name="Complaints" component={ComplaintsScreen} />
-            <Stack.Screen name="ComplaintDetails" component={ComplaintDetailsScreen} />
-            <Stack.Screen name="ComplaintForm" component={ComplaintFormScreen} />
-            <Stack.Screen name="Notifications" component={NotificationsScreen} />
-            <Stack.Screen name="NotificationDetails" component={NotificationDetailsScreen} />
-            <Stack.Screen name="Plans" component={PlansScreen} />
-          </>
+          planExpired ? (
+            <>
+              {/* Plan Expired Gate - blocks all CRM modules until renewed */}
+              <Stack.Screen name="PlanExpired" component={PlanExpiredScreen} />
+              <Stack.Screen name="Plans" component={PlansScreen} />
+              <Stack.Screen name="ContactUs" component={ContactUsScreen} />
+              <Stack.Screen name="AboutUs" component={AboutUsScreen} />
+              <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
+            </>
+          ) : (
+            <>
+              {/* Main App Stack */}
+              <Stack.Screen name="Main" component={MainTabs} />
+              <Stack.Screen name="ServiceDetails" component={ServiceDetailsScreen} />
+              <Stack.Screen name="OrderDetails" component={OrderDetailsScreen} />
+              <Stack.Screen name="OrderForm" component={OrderFormScreen} />
+              <Stack.Screen name="AmcDetails" component={AmcDetailsScreen} />
+              <Stack.Screen name="AmcForm" component={AmcFormScreen} />
+              <Stack.Screen name="ManageProfile" component={ManageProfileScreen} />
+              <Stack.Screen name="Customers" component={CustomersScreen} />
+              <Stack.Screen name="CustomerDetails" component={CustomerDetailsScreen} />
+              <Stack.Screen name="Products" component={ProductsScreen} />
+              <Stack.Screen name="ProductDetails" component={ProductDetailsScreen} />
+              <Stack.Screen name="Emi" component={EmiScreen} />
+              <Stack.Screen name="EmiDetails" component={EmiDetailsScreen} />
+              <Stack.Screen name="Complaints" component={ComplaintsScreen} />
+              <Stack.Screen name="ComplaintDetails" component={ComplaintDetailsScreen} />
+              <Stack.Screen name="ComplaintForm" component={ComplaintFormScreen} />
+              <Stack.Screen name="Notifications" component={NotificationsScreen} />
+              <Stack.Screen name="NotificationDetails" component={NotificationDetailsScreen} />
+              <Stack.Screen name="Plans" component={PlansScreen} />
+              <Stack.Screen name="ContactUs" component={ContactUsScreen} />
+              <Stack.Screen name="AboutUs" component={AboutUsScreen} />
+              <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
+            </>
+          )
         ) : (
           <>
             {/* Auth Stack */}
@@ -297,9 +377,11 @@ function AppNavigator() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <AppNavigator />
-      </AuthProvider>
+      <AlertProvider>
+        <AuthProvider>
+          <AppNavigator />
+        </AuthProvider>
+      </AlertProvider>
     </SafeAreaProvider>
   );
 }

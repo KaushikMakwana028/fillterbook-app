@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     Animated,
     RefreshControl,
     ScrollView,
@@ -16,11 +15,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import RazorpayCheckoutModal from '../components/RazorpayCheckoutModal';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import {
+    clearPendingPlanOrder,
     createPlanOrder,
     fetchPlans,
+    reconcileStoredPendingPlanOrder,
     recordPlanPaymentFailure,
+    savePendingPlanOrder,
+    syncPlanPayment,
     verifyPlanPayment,
 } from '../services/planService';
 import { colors } from '../theme/colors';
@@ -72,7 +76,7 @@ function splitDateAndTime(value) {
 
 export default function PlansScreen({ navigation }) {
     const insets = useSafeAreaInsets();
-    const { clearSession } = useAuth();
+    const { clearSession, refreshPlanStatus, setPlanStatus } = useAuth();
 
     const [currentPlan, setCurrentPlan] = useState(null);
     const [plans, setPlans] = useState([]);
@@ -105,6 +109,9 @@ export default function PlansScreen({ navigation }) {
             const res = await fetchPlans();
             const data = res?.data || {};
             setCurrentPlan(data.current_plan || null);
+            if (data.current_plan) {
+                setPlanStatus?.(data.current_plan);
+            }
             setPlans(Array.isArray(data.plans) ? data.plans : []);
         } catch (err) {
             if (err?.isStaleSession) return;
@@ -117,35 +124,85 @@ export default function PlansScreen({ navigation }) {
             setLoading(false);
             setRefreshing(false);
         }
-    }, [clearSession, plans.length]);
+    }, [clearSession, plans.length, setPlanStatus]);
 
     useFocusEffect(
         useCallback(() => {
-            loadPlans();
-        }, [loadPlans])
+            let active = true;
+            (async () => {
+                const recovered = await reconcileStoredPendingPlanOrder();
+                if (!active) return;
+                if (recovered?.activated) {
+                    const syncedStatus = recovered?.syncRes?.data?.plan_status || recovered?.syncRes?.data?.plan_summary || null;
+                    if (syncedStatus) {
+                        setCurrentPlan(syncedStatus);
+                        setPlanStatus?.(syncedStatus);
+                    } else {
+                        await refreshPlanStatus?.();
+                    }
+                    await loadPlans({ isRefresh: true });
+                    appAlert(
+                        'Plan Activated',
+                        `Your ${recovered?.pending?.planName || 'Subscription Plan'} payment was confirmed and your plan is now active.`,
+                        null,
+                        { type: 'success' }
+                    );
+                    return;
+                }
+                loadPlans();
+            })();
+            return () => {
+                active = false;
+            };
+        }, [loadPlans, refreshPlanStatus, setPlanStatus])
     );
 
     const canPurchase = Boolean(currentPlan ? currentPlan.can_purchase_plan : true);
     const activePlanCode = String(currentPlan?.subscription?.plan_code || '').toLowerCase();
 
+    const logPlanFlow = useCallback((stage, message, context = null, isError = false) => {
+        const prefix = `[PLAN_FLOW][${stage}] ${message}`;
+        if (isError) {
+            if (context !== null) console.warn(prefix, context);
+            else console.warn(prefix);
+        } else if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            if (context !== null) console.log(prefix, context);
+            else console.log(prefix);
+        }
+    }, []);
+
     const handleBuyPress = async (plan) => {
         if (!plan?.code || buyingCode || verifying) return;
 
         if (!canPurchase) {
-            Alert.alert(
+            appAlert(
                 'Plan Already Active',
-                currentPlan?.purchase_locked_message || 'You already have an active paid plan.'
+                currentPlan?.purchase_locked_message || 'You already have an active paid plan.',
+                null,
+                { type: 'info' }
             );
             return;
         }
 
         setBuyingCode(plan.code);
         try {
+            logPlanFlow('BUY_START', 'Creating plan payment order', { planCode: plan.code });
             const res = await createPlanOrder(plan.code);
             const payload = res?.data || null;
             if (!payload?.order?.id || !payload?.razorpay?.key_id) {
                 throw new Error('Payment order could not be initialized.');
             }
+            await savePendingPlanOrder({
+                orderId: payload.order.id,
+                planCode: plan.code,
+                planName: payload.plan?.name || plan.name,
+                priceLabel: payload.plan?.price_label || '',
+            });
+            logPlanFlow('BUY_ORDER_READY', 'Razorpay order initialized', {
+                planCode: plan.code,
+                orderId: payload.order.id,
+                amount: payload.order.amount,
+            });
             setCheckoutPayload(payload);
         } catch (err) {
             if (err?.isStaleSession) return;
@@ -153,7 +210,8 @@ export default function PlansScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Unable to Start Payment', err?.message || 'Please try again.');
+            logPlanFlow('BUY_ERR', 'createPlanOrder failed', { error: err?.message || String(err) }, true);
+            appAlert('Unable to Start Payment', err?.message || 'Please try again.', null, { type: 'error' });
         } finally {
             setBuyingCode('');
         }
@@ -161,23 +219,38 @@ export default function PlansScreen({ navigation }) {
 
     const handleRazorpaySuccess = async (rzpResponse) => {
         const orderId = checkoutPayload?.order?.id || rzpResponse?.razorpay_order_id || '';
+        const paymentId = rzpResponse?.razorpay_payment_id || '';
+        const signature = rzpResponse?.razorpay_signature || '';
         setCheckoutPayload(null);
         setVerifying(true);
 
+        logPlanFlow('RZP_SUCCESS', 'Checkout returned success payload; verifying with backend', {
+            orderId,
+            paymentId,
+            hasSignature: Boolean(signature),
+        });
+
         try {
             const res = await verifyPlanPayment({
-                razorpay_payment_id: rzpResponse?.razorpay_payment_id || '',
+                razorpay_payment_id: paymentId,
                 razorpay_order_id: orderId,
-                razorpay_signature: rzpResponse?.razorpay_signature || '',
+                razorpay_signature: signature,
             });
+            await clearPendingPlanOrder();
             const updatedStatus = res?.data?.plan_status || res?.data?.plan_summary || null;
             if (updatedStatus) {
                 setCurrentPlan(updatedStatus);
+                setPlanStatus?.(updatedStatus);
+            } else {
+                await refreshPlanStatus?.();
             }
             await loadPlans({ isRefresh: true });
-            Alert.alert(
+            logPlanFlow('VERIFY_OK', 'Backend verified payment and activated plan', { orderId, paymentId });
+            appAlert(
                 'Plan Activated',
-                res?.message || 'Your payment was verified and your plan is now active.'
+                res?.message || 'Your payment was verified and your plan is now active.',
+                null,
+                { type: 'success' }
             );
         } catch (err) {
             if (err?.isStaleSession) return;
@@ -185,40 +258,147 @@ export default function PlansScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert(
+            logPlanFlow('VERIFY_ERR', 'verifyPlanPayment failed; attempting Razorpay sync fallback', {
+                orderId,
+                paymentId,
+                status: err?.status || null,
+                error: err?.message || String(err),
+            }, true);
+
+            if (orderId) {
+                try {
+                    const syncRes = await syncPlanPayment({ razorpay_order_id: orderId });
+                    if (syncRes?.plan_activated || syncRes?.data?.plan_activated) {
+                        await clearPendingPlanOrder();
+                        const syncedStatus = syncRes?.data?.plan_status || syncRes?.data?.plan_summary || null;
+                        if (syncedStatus) {
+                            setCurrentPlan(syncedStatus);
+                            setPlanStatus?.(syncedStatus);
+                        } else {
+                            await refreshPlanStatus?.();
+                        }
+                        await loadPlans({ isRefresh: true });
+                        logPlanFlow('VERIFY_SYNC_OK', 'Recovered and activated plan via sync_payment', { orderId });
+                        appAlert(
+                            'Plan Activated',
+                            syncRes?.message || 'Your payment was confirmed and your plan is now active.',
+                            null,
+                            { type: 'success' }
+                        );
+                        return;
+                    }
+                } catch {
+                    // Fall through to verification pending alert
+                }
+            }
+
+            appAlert(
                 'Verification Pending',
-                err?.message || 'Payment verification failed. Contact support if money was debited.'
+                err?.message || 'Payment verification failed. Contact support if money was debited.',
+                null,
+                { type: 'warning' }
             );
         } finally {
             setVerifying(false);
         }
     };
 
-    const handleRazorpayCancel = () => {
+    const handleRazorpayCancel = async () => {
         const orderId = checkoutPayload?.order?.id || '';
         setCheckoutPayload(null);
-        if (orderId) {
+        logPlanFlow('RZP_CANCEL', 'Checkout closed/dismissed; checking Razorpay payment status', { orderId });
+        if (!orderId) return;
+
+        setVerifying(true);
+        try {
+            const syncRes = await syncPlanPayment({
+                razorpay_order_id: orderId,
+                mark_failed_if_unpaid: true,
+                reason: 'payment_cancelled',
+                description: 'Checkout dismissed by user',
+            });
+            await clearPendingPlanOrder();
+            if (syncRes?.plan_activated || syncRes?.data?.plan_activated) {
+                const updatedStatus = syncRes?.data?.plan_status || syncRes?.data?.plan_summary || null;
+                if (updatedStatus) {
+                    setCurrentPlan(updatedStatus);
+                    setPlanStatus?.(updatedStatus);
+                } else {
+                    await refreshPlanStatus?.();
+                }
+                await loadPlans({ isRefresh: true });
+                appAlert(
+                    'Plan Activated',
+                    syncRes?.message || 'Your payment was confirmed and your plan is now active.',
+                    null,
+                    { type: 'success' }
+                );
+            }
+        } catch {
             recordPlanPaymentFailure({
                 razorpay_order_id: orderId,
                 reason: 'payment_cancelled',
                 description: 'Checkout dismissed by user',
             });
+        } finally {
+            setVerifying(false);
         }
     };
 
-    const handleRazorpayFailure = (errInfo) => {
+    const handleRazorpayFailure = async (errInfo) => {
         const orderId = checkoutPayload?.order?.id || '';
+        const reason = errInfo?.reason || 'payment_failed';
+        const description = errInfo?.description || '';
         setCheckoutPayload(null);
+        logPlanFlow('RZP_FAILED', 'Checkout emitted failure; checking Razorpay before marking failed', {
+            orderId,
+            reason,
+            description,
+        }, true);
+
         if (orderId) {
-            recordPlanPaymentFailure({
-                razorpay_order_id: orderId,
-                reason: errInfo?.reason || 'payment_failed',
-                description: errInfo?.description || '',
-            });
+            setVerifying(true);
+            try {
+                const syncRes = await syncPlanPayment({
+                    razorpay_order_id: orderId,
+                    mark_failed_if_unpaid: true,
+                    reason,
+                    description,
+                });
+                await clearPendingPlanOrder();
+                if (syncRes?.plan_activated || syncRes?.data?.plan_activated) {
+                    const updatedStatus = syncRes?.data?.plan_status || syncRes?.data?.plan_summary || null;
+                    if (updatedStatus) {
+                        setCurrentPlan(updatedStatus);
+                        setPlanStatus?.(updatedStatus);
+                    } else {
+                        await refreshPlanStatus?.();
+                    }
+                    await loadPlans({ isRefresh: true });
+                    appAlert(
+                        'Plan Activated',
+                        syncRes?.message || 'Your payment was confirmed and your plan is now active.',
+                        null,
+                        { type: 'success' }
+                    );
+                    return;
+                }
+            } catch {
+                recordPlanPaymentFailure({
+                    razorpay_order_id: orderId,
+                    reason,
+                    description,
+                });
+            } finally {
+                setVerifying(false);
+            }
         }
-        Alert.alert(
+
+        appAlert(
             'Payment Failed',
-            errInfo?.description || 'Your payment could not be completed. Please try again.'
+            description || 'Your payment could not be completed. Please try again.',
+            null,
+            { type: 'error' }
         );
     };
 

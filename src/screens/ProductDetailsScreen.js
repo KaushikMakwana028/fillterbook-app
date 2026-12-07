@@ -8,7 +8,6 @@ import {
     Animated,
     ActivityIndicator,
     RefreshControl,
-    Alert,
     Modal,
     TextInput,
 } from 'react-native';
@@ -19,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import {
     deleteProduct,
@@ -110,7 +110,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to load product details.');
+            appAlert('Error', err?.message || 'Unable to load product details.');
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -157,7 +157,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
     const handleSaveEdit = async () => {
         if (saving) return;
         if (!form.name.trim()) {
-            Alert.alert('Validation', 'Product name is required.');
+            appAlert('Validation', 'Product name is required.');
             return;
         }
         setSaving(true);
@@ -173,14 +173,14 @@ export default function ProductDetailsScreen({ route, navigation }) {
             });
             if (res?.data) setProduct(res.data);
             setEditVisible(false);
-            Alert.alert('Updated', res?.message || 'Product updated successfully.');
+            appAlert('Updated', res?.message || 'Product updated successfully.');
         } catch (err) {
             if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Update Failed', err?.message || 'Unable to update product.');
+            appAlert('Update Failed', err?.message || 'Unable to update product.');
         } finally {
             setSaving(false);
         }
@@ -188,7 +188,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
 
     const handleDelete = () => {
         if (!productId) return;
-        Alert.alert(
+        appAlert(
             'Delete Product',
             `Are you sure you want to delete ${displayName}?`,
             [
@@ -206,7 +206,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
                                 await clearSession();
                                 return;
                             }
-                            Alert.alert('Delete Failed', err?.message || 'Unable to delete product.');
+                            appAlert('Delete Failed', err?.message || 'Unable to delete product.');
                         }
                     },
                 },

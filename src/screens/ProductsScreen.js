@@ -10,7 +10,6 @@ import {
     ActivityIndicator,
     RefreshControl,
     Modal,
-    Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { addProduct, fetchCategories, fetchProducts } from '../services/productService';
 import PaginationBar from '../components/PaginationBar';
@@ -196,7 +196,7 @@ export default function ProductsScreen({ navigation }) {
     const handleAddProduct = async () => {
         if (saving) return;
         if (!form.name.trim()) {
-            Alert.alert('Required', 'Please enter a product name.');
+            appAlert('Required', 'Please enter a product name.');
             return;
         }
         setSaving(true);
@@ -212,7 +212,7 @@ export default function ProductsScreen({ navigation }) {
             });
             setAddVisible(false);
             setSearch('');
-            Alert.alert('Added', res?.message || 'Product added successfully.');
+            appAlert('Added', res?.message || 'Product added successfully.');
             loadProducts({ searchText: '', targetPage: 1 });
         } catch (err) {
             if (err?.isStaleSession) return;
@@ -220,7 +220,7 @@ export default function ProductsScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to add product.');
+            appAlert('Error', err?.message || 'Unable to add product.');
         } finally {
             setSaving(false);
         }

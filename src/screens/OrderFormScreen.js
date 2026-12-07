@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   KeyboardAvoidingView,
   Platform,
@@ -18,6 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors } from "../theme/colors";
 import { fonts } from "../theme/typography";
+import { appAlert } from "../context/AlertContext";
 import { useAuth } from "../context/AuthContext";
 import { addOrder, updateOrder } from "../services/orderService";
 import { searchCustomersWithProducts } from "../services/amcService";
@@ -593,14 +593,14 @@ export default function OrderFormScreen({ route, navigation }) {
     const cleanMobile = form.customer_mobile.replace(/\D/g, "");
     if (!isEdit && !form.customer_id) {
       if (customerMode === "existing") {
-        Alert.alert(
+        appAlert(
           "Select Customer",
           "Search and select an existing customer, or switch to New Customer.",
         );
         return;
       }
       if (!form.customer_name.trim() || cleanMobile.length < 10) {
-        Alert.alert(
+        appAlert(
           "Required Fields",
           "Please enter customer name and a 10-digit mobile number.",
         );
@@ -608,12 +608,12 @@ export default function OrderFormScreen({ route, navigation }) {
       }
     }
     if (!form.product_name.trim()) {
-      Alert.alert("Required Fields", "Please enter or select a product name.");
+      appAlert("Required Fields", "Please enter or select a product name.");
       return;
     }
     const priceNum = Math.round(Number(form.price));
     if (form.price.trim() === "" || Number.isNaN(priceNum) || priceNum <= 0) {
-      Alert.alert(
+      appAlert(
         "Invalid Price",
         "Please enter an order price greater than 0.",
       );
@@ -621,21 +621,21 @@ export default function OrderFormScreen({ route, navigation }) {
     }
     const downNum = Math.round(Number(form.down_payment || 0));
     if (Number.isNaN(downNum) || downNum < 0 || downNum > priceNum) {
-      Alert.alert(
+      appAlert(
         "Invalid Amount",
         "Down payment must be between 0 and the order price.",
       );
       return;
     }
     if (!isIsoDate(form.date_of_purchase)) {
-      Alert.alert(
+      appAlert(
         "Invalid Date",
         "Purchase date must be in YYYY-MM-DD format.",
       );
       return;
     }
     if (form.start_service_date.trim() && !isIsoDate(form.start_service_date)) {
-      Alert.alert(
+      appAlert(
         "Invalid Date",
         "First service date must be in YYYY-MM-DD format.",
       );
@@ -646,14 +646,14 @@ export default function OrderFormScreen({ route, navigation }) {
     const emiMonthsNum = Math.max(0, parseInt(form.emi_month || "0", 10) || 0);
     if (isEmiOrder) {
       if (emiMonthsNum <= 0) {
-        Alert.alert(
+        appAlert(
           "Invalid EMI Duration",
           "Please enter EMI duration in months greater than 0.",
         );
         return;
       }
       if (!isEdit && !isIsoDate(form.emi_date)) {
-        Alert.alert(
+        appAlert(
           "Invalid Date",
           "First EMI date must be in YYYY-MM-DD format.",
         );
@@ -686,7 +686,7 @@ export default function OrderFormScreen({ route, navigation }) {
           editPayload.start_service_date = form.start_service_date.trim();
         }
         const res = await updateOrder(orderId, editPayload);
-        Alert.alert("Updated", res?.message || "Order updated successfully.", [
+        appAlert("Updated", res?.message || "Order updated successfully.", [
           { text: "OK", onPress: () => navigation.goBack() },
         ]);
       } else {
@@ -721,7 +721,7 @@ export default function OrderFormScreen({ route, navigation }) {
         }
 
         const res = await addOrder(payload);
-        Alert.alert(
+        appAlert(
           "Order Created",
           res?.message || "Order added successfully.",
           [{ text: "OK", onPress: () => navigation.goBack() }],
@@ -733,7 +733,7 @@ export default function OrderFormScreen({ route, navigation }) {
         await clearSession();
         return;
       }
-      Alert.alert(
+      appAlert(
         isEdit ? "Update Failed" : "Create Failed",
         err?.message || "Unable to save order.",
       );

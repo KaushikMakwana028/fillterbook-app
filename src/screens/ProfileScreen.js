@@ -6,7 +6,6 @@ import {
     StyleSheet,
     Animated,
     ScrollView,
-    Alert,
     ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -40,7 +39,7 @@ const MenuRow = ({ icon, label, value, onPress, isDestructive, isLast }) => (
 
 export default function ProfileScreen({ navigation }) {
     const insets = useSafeAreaInsets();
-    const { user: authUser, logout, deleteAccount, updateUser, clearSession } = useAuth();
+    const { user: authUser, logout, updateUser, clearSession } = useAuth();
     const [loggingOut, setLoggingOut] = useState(false);
     const [planStatus, setPlanStatus] = useState(null);
 
@@ -102,22 +101,7 @@ export default function ProfileScreen({ navigation }) {
     };
 
     const handleDeleteAccount = () => {
-        Alert.alert(
-            "Delete Account",
-            "Are you sure you want to permanently delete your account? This action cannot be undone.",
-            [
-                { text: "Cancel", style: "cancel" },
-                {
-                    text: "Delete", style: "destructive", onPress: async () => {
-                        try {
-                            await deleteAccount();
-                        } catch (err) {
-                            Alert.alert('Delete Failed', err?.message || 'Unable to delete account right now.');
-                        }
-                    }
-                }
-            ]
-        );
+        navigation.navigate('DeleteAccount');
     };
 
     return (
@@ -182,6 +166,28 @@ export default function ProfileScreen({ navigation }) {
                         icon="warning-outline"
                         label="Complaints"
                         onPress={() => navigation.navigate('Complaints')}
+                        isLast
+                    />
+                </Animated.View>
+
+                {/* --- SUPPORT & INFO --- */}
+                <Animated.View
+                    style={[
+                        styles.card,
+                        { opacity: cardFade, transform: [{ translateY: cardSlide }] },
+                    ]}
+                >
+                    <MenuRow
+                        icon="headset-outline"
+                        label="Contact Us"
+                        value="Support, WhatsApp & Email"
+                        onPress={() => navigation.navigate('ContactUs')}
+                    />
+                    <MenuRow
+                        icon="information-circle-outline"
+                        label="About Us"
+                        value="FilterBook & Vision Technolabs"
+                        onPress={() => navigation.navigate('AboutUs')}
                         isLast
                     />
                 </Animated.View>

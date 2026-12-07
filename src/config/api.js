@@ -6,6 +6,25 @@ export const TOKEN_KEY = '@filterbook_token';
 export const USER_KEY = '@filterbook_user';
 
 let sessionEpoch = 0;
+const planExpiredListeners = new Set();
+
+export function subscribeToPlanExpired(listener) {
+    if (typeof listener !== 'function') return () => {};
+    planExpiredListeners.add(listener);
+    return () => {
+        planExpiredListeners.delete(listener);
+    };
+}
+
+function notifyPlanExpired(data) {
+    planExpiredListeners.forEach((listener) => {
+        try {
+            listener(data);
+        } catch {
+            // Ignore listener errors
+        }
+    });
+}
 
 export function getSessionEpoch() {
     return sessionEpoch;
@@ -88,12 +107,15 @@ export const API_ENDPOINTS = {
     NOTIFICATION_READ: '/read_notification',
     NOTIFICATION_READ_ALL: '/read_all_notifications',
     NOTIFICATION_DELETE: '/delete_notification',
+    TEST_NOTIFICATION: '/test_notification',
+    NOTIFICATION_DIAGNOSTICS: '/notification_diagnostics',
 
     // Plans & Payments
     PLAN_LIST: '/get_plan',
     PLAN_CHECK: '/check_plan',
     PLAN_BUY: '/buy_plan',
     PLAN_VERIFY: '/callback_plan',
+    PLAN_SYNC: '/plan/sync-payment',
     PLAN_FAILED: '/plan/failed',
 };
 
@@ -156,6 +178,9 @@ export async function apiRequest(endpoint, { method = 'GET', body = null, auth =
     }
 
     if (!response.ok || data?.status === false) {
+        if (data?.plan_expired === true) {
+            notifyPlanExpired(data);
+        }
         const message = data?.message || `Request failed (${response.status}).`;
         const error = new Error(message);
         error.status = response.status;

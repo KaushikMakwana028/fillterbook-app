@@ -8,7 +8,6 @@ import {
     Animated,
     ActivityIndicator,
     RefreshControl,
-    Alert,
     Linking,
     Modal,
     TextInput,
@@ -20,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import {
     deleteCustomer,
@@ -97,7 +97,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to load customer details.');
+            appAlert('Error', err?.message || 'Unable to load customer details.');
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -143,7 +143,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
     const handleSaveEdit = async () => {
         if (saving) return;
         if (!editForm.name.trim() || editForm.mobile.replace(/\D/g, '').length < 10) {
-            Alert.alert('Validation', 'Please enter a valid customer name and 10-digit mobile number.');
+            appAlert('Validation', 'Please enter a valid customer name and 10-digit mobile number.');
             return;
         }
         setSaving(true);
@@ -155,14 +155,14 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             });
             if (res?.data) setCustomer(res.data);
             setEditVisible(false);
-            Alert.alert('Updated', res?.message || 'Customer updated successfully.');
+            appAlert('Updated', res?.message || 'Customer updated successfully.');
         } catch (err) {
             if (err?.isStaleSession) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Update Failed', err?.message || 'Unable to update customer.');
+            appAlert('Update Failed', err?.message || 'Unable to update customer.');
         } finally {
             setSaving(false);
         }
@@ -183,7 +183,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
 
     const handleDelete = () => {
         if (!customerId) return;
-        Alert.alert(
+        appAlert(
             'Delete Customer',
             `Are you sure you want to delete ${displayName}?`,
             [
@@ -201,7 +201,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                                 await clearSession();
                                 return;
                             }
-                            Alert.alert('Delete Failed', err?.message || 'Unable to delete customer.');
+                            appAlert('Delete Failed', err?.message || 'Unable to delete customer.');
                         }
                     },
                 },

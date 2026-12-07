@@ -10,7 +10,6 @@ import {
     PanResponder,
     ActivityIndicator,
     RefreshControl,
-    Alert,
     Linking,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -20,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { fetchServiceDetails, updateServiceStatus } from '../services/serviceService';
 
@@ -181,7 +181,7 @@ export default function ServiceDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to load service details.');
+            appAlert('Error', err?.message || 'Unable to load service details.');
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -224,7 +224,7 @@ export default function ServiceDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return false;
             }
-            Alert.alert('Update Failed', err?.message || 'Unable to mark service as completed.');
+            appAlert('Update Failed', err?.message || 'Unable to mark service as completed.');
             return false;
         } finally {
             setUpdating(false);

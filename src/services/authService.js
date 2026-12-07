@@ -60,9 +60,10 @@ export async function clearAuthSession() {
 }
 
 async function buildAuthPushFields() {
-    const pushMeta = await getDevicePushMetadata();
+    const pushMeta = await getDevicePushMetadata({ requestPermission: false });
     return {
         ...(pushMeta.fcm_token ? { fcm_token: pushMeta.fcm_token } : {}),
+        ...(pushMeta.native_fcm_token ? { native_fcm_token: pushMeta.native_fcm_token } : {}),
         device_id: pushMeta.device_id,
         device_type: pushMeta.device_type,
         device_name: pushMeta.device_name,

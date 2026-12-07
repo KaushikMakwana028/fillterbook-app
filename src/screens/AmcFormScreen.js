@@ -10,7 +10,6 @@ import {
     KeyboardAvoidingView,
     Platform,
     ActivityIndicator,
-    Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -18,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import {
     addAmc,
@@ -152,24 +152,24 @@ export default function AmcFormScreen({ route, navigation }) {
         const cleanMobile = form.mobile.replace(/\D/g, '');
         if (!isEdit && !form.customer_id) {
             if (!form.customer_name.trim() || cleanMobile.length < 10) {
-                Alert.alert('Required Fields', 'Select an existing customer or enter name and a 10-digit mobile number.');
+                appAlert('Required Fields', 'Select an existing customer or enter name and a 10-digit mobile number.');
                 return;
             }
         }
         if (!form.product_name.trim()) {
-            Alert.alert('Required Fields', 'Please enter a product name.');
+            appAlert('Required Fields', 'Please enter a product name.');
             return;
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(form.start_date.trim()) || !/^\d{4}-\d{2}-\d{2}$/.test(form.end_date.trim())) {
-            Alert.alert('Invalid Date', 'Start date and end date must be in YYYY-MM-DD format.');
+            appAlert('Invalid Date', 'Start date and end date must be in YYYY-MM-DD format.');
             return;
         }
         if (form.end_date.trim() < form.start_date.trim()) {
-            Alert.alert('Invalid Date', 'End date must be on or after start date.');
+            appAlert('Invalid Date', 'End date must be on or after start date.');
             return;
         }
         if (form.amc_amount.trim() === '' || Number.isNaN(Number(form.amc_amount))) {
-            Alert.alert('Required Fields', 'Please enter a valid AMC amount.');
+            appAlert('Required Fields', 'Please enter a valid AMC amount.');
             return;
         }
 
@@ -183,7 +183,7 @@ export default function AmcFormScreen({ route, navigation }) {
                     amc_amount: Number(form.amc_amount),
                     special_notes: form.special_notes.trim(),
                 });
-                Alert.alert('Updated', res?.message || 'AMC updated successfully.', [
+                appAlert('Updated', res?.message || 'AMC updated successfully.', [
                     { text: 'OK', onPress: () => navigation.goBack() },
                 ]);
             } else {
@@ -203,7 +203,7 @@ export default function AmcFormScreen({ route, navigation }) {
                 }
 
                 const res = await addAmc(payload);
-                Alert.alert('Added', res?.message || 'AMC added successfully.', [
+                appAlert('Added', res?.message || 'AMC added successfully.', [
                     { text: 'OK', onPress: () => navigation.goBack() },
                 ]);
             }
@@ -213,7 +213,7 @@ export default function AmcFormScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert(isEdit ? 'Update Failed' : 'Add Failed', err?.message || 'Unable to save AMC contract.');
+            appAlert(isEdit ? 'Update Failed' : 'Add Failed', err?.message || 'Unable to save AMC contract.');
         } finally {
             setSaving(false);
         }

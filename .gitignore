@@ -9,3 +9,5 @@ serviceAccountKey*.json
 google-services.json
 /.idea
 /android
+
+src/components/RazorpayCheckoutModal.js

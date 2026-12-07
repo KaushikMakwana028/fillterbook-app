@@ -8,7 +8,6 @@ import {
     Animated,
     ActivityIndicator,
     RefreshControl,
-    Alert,
     Linking,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -18,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { deleteOrder, fetchOrderDetails } from '../services/orderService';
 import { updateServiceStatus } from '../services/serviceService';
@@ -86,7 +86,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to load order details.');
+            appAlert('Error', err?.message || 'Unable to load order details.');
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -144,7 +144,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Update Failed', err?.message || 'Unable to update service status.');
+            appAlert('Update Failed', err?.message || 'Unable to update service status.');
         } finally {
             setMarkingId(0);
         }
@@ -162,7 +162,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Update Failed', err?.message || 'Unable to mark EMI as paid.');
+            appAlert('Update Failed', err?.message || 'Unable to mark EMI as paid.');
         } finally {
             setMarkingEmiId(0);
         }
@@ -177,7 +177,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
 
     const handleDelete = () => {
         if (!orderId) return;
-        Alert.alert(
+        appAlert(
             'Delete Order',
             `Are you sure you want to delete ${orderCode}?`,
             [
@@ -195,7 +195,7 @@ export default function OrderDetailsScreen({ route, navigation }) {
                                 await clearSession();
                                 return;
                             }
-                            Alert.alert('Delete Failed', err?.message || 'Unable to delete order.');
+                            appAlert('Delete Failed', err?.message || 'Unable to delete order.');
                         }
                     },
                 },

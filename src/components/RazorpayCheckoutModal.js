@@ -168,19 +168,40 @@ export default function RazorpayCheckoutModal({
             return true;
         }
 
-        // Convert Android intent:// URLs to their scheme:// URI when possible before opening
+        // Convert Android intent:// URLs to their scheme:// URI or browser fallback URL before opening
         let targetUrl = url;
+        let fallbackUrl = '';
         if (url.startsWith('intent://')) {
             const schemeMatch = url.match(/scheme=([^;]+)/);
+            const fallbackMatch = url.match(/S\.browser_fallback_url=([^;]+)/);
+            if (fallbackMatch?.[1]) {
+                try {
+                    fallbackUrl = decodeURIComponent(fallbackMatch[1]);
+                } catch {
+                    fallbackUrl = fallbackMatch[1];
+                }
+            }
             if (schemeMatch?.[1]) {
                 const hashIdx = url.indexOf('#Intent');
                 const pathAndQuery = hashIdx > 9 ? url.slice(9, hashIdx) : url.slice(9);
                 targetUrl = `${schemeMatch[1]}://${pathAndQuery}`;
             }
         }
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            console.log('[PLAN_FLOW][CHECKOUT_INTENT] Opening external payment URI', {
+                scheme: targetUrl.split(':')[0] || '',
+                hasFallback: Boolean(fallbackUrl),
+            });
+        }
         Linking.openURL(targetUrl).catch(() => {
             if (targetUrl !== url) {
-                Linking.openURL(url).catch(() => {});
+                Linking.openURL(url).catch(() => {
+                    if (fallbackUrl) {
+                        Linking.openURL(fallbackUrl).catch(() => {});
+                    }
+                });
+            } else if (fallbackUrl) {
+                Linking.openURL(fallbackUrl).catch(() => {});
             }
         });
         return false;
@@ -206,18 +227,29 @@ export default function RazorpayCheckoutModal({
 
         if (parsed?.type === 'success') {
             handledRef.current = true;
+            if (typeof __DEV__ !== 'undefined' && __DEV__) {
+                console.log('[PLAN_FLOW][MODAL_SUCCESS]', {
+                    orderId,
+                    paymentId: parsed?.payload?.razorpay_payment_id || '',
+                    hasSignature: Boolean(parsed?.payload?.razorpay_signature),
+                });
+            }
             onSuccess?.(parsed.payload);
             return;
         }
 
         if (parsed?.type === 'dismissed') {
             handledRef.current = true;
+            if (typeof __DEV__ !== 'undefined' && __DEV__) {
+                console.log('[PLAN_FLOW][MODAL_DISMISSED]', { orderId });
+            }
             onCancel?.();
             return;
         }
 
         if (parsed?.type === 'failed' || parsed?.type === 'script_error') {
             handledRef.current = true;
+            console.warn('[PLAN_FLOW][MODAL_FAILED]', { orderId, type: parsed?.type, payload: parsed?.payload });
             onFailure?.(parsed.payload || { description: 'Payment could not be completed.' });
         }
     };

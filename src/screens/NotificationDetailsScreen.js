@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     Animated,
     Image,
     ScrollView,
@@ -16,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import {
     deleteNotification,
@@ -58,19 +58,20 @@ export default function NotificationDetailsScreen({ route, navigation }) {
 
     const meta = getNotificationTypeMeta(notification?.type);
     const referenceId = Number(notification?.reference_id || 0);
-    const canOpenReference = Boolean(meta.routeName && meta.paramKey && referenceId > 0);
+    const canOpenReference = Boolean(meta.routeName && (!meta.paramKey || referenceId > 0));
     const isRead = Number(notification?.is_read) === 1;
 
     const handleOpenReference = () => {
         if (!canOpenReference) return;
-        navigation.navigate(meta.routeName, {
-            [meta.paramKey]: referenceId,
-        });
+        navigation.navigate(
+            meta.routeName,
+            meta.paramKey ? { [meta.paramKey]: referenceId } : undefined
+        );
     };
 
     const confirmDelete = () => {
         if (!notification?.id || deleting) return;
-        Alert.alert(
+        appAlert(
             'Delete Notification',
             'Are you sure you want to delete this notification?',
             [
@@ -96,7 +97,7 @@ export default function NotificationDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to delete notification.');
+            appAlert('Error', err?.message || 'Unable to delete notification.');
         } finally {
             setDeleting(false);
         }

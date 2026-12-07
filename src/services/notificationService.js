@@ -86,6 +86,15 @@ const TYPE_META_MAP = {
         paramKey: 'complaintId',
         actionLabel: 'View Complaint Details',
     },
+    plan: {
+        label: 'Plan',
+        icon: 'sparkles-outline',
+        color: '#D97706',
+        bg: '#FEF3C7',
+        routeName: 'Plans',
+        paramKey: null,
+        actionLabel: 'View Plans & Renew',
+    },
     default: {
         label: 'Alert',
         icon: 'notifications-outline',

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Linking,
   RefreshControl,
@@ -18,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
 import { colors } from "../theme/colors";
 import { fonts } from "../theme/typography";
+import { appAlert } from "../context/AlertContext";
 import { useAuth } from "../context/AuthContext";
 import {
   deleteComplaint,
@@ -138,7 +138,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
           await clearSession();
           return;
         }
-        Alert.alert(
+        appAlert(
           "Error",
           err?.message || "Unable to load complaint details.",
         );
@@ -164,11 +164,11 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
   const handleCall = () => {
     const clean = String(complaint?.mobile || "").replace(/[^\d+]/g, "");
     if (!clean) {
-      Alert.alert("No Mobile", "No phone number is saved for this complaint.");
+      appAlert("No Mobile", "No phone number is saved for this complaint.");
       return;
     }
     Linking.openURL(`tel:${clean}`).catch(() => {
-      Alert.alert("Error", "Unable to open phone dialer.");
+      appAlert("Error", "Unable to open phone dialer.");
     });
   };
 
@@ -187,7 +187,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
           status_label: action.label,
         }));
       }
-      Alert.alert(
+      appAlert(
         "Updated",
         res?.message || `Complaint marked as ${action.label}.`,
       );
@@ -197,7 +197,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
         await clearSession();
         return;
       }
-      Alert.alert(
+      appAlert(
         "Update Failed",
         err?.message || "Unable to update complaint status.",
       );
@@ -208,7 +208,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
 
   const confirmDelete = () => {
     if (!complaintId || deleting) return;
-    Alert.alert(
+    appAlert(
       "Delete Complaint",
       "Are you sure you want to delete this complaint record?",
       [
@@ -222,7 +222,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
     setDeleting(true);
     try {
       const res = await deleteComplaint(complaintId);
-      Alert.alert(
+      appAlert(
         "Deleted",
         res?.message || "Complaint deleted successfully.",
         [{ text: "OK", onPress: () => navigation.goBack() }],
@@ -233,7 +233,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
         await clearSession();
         return;
       }
-      Alert.alert(
+      appAlert(
         "Delete Failed",
         err?.message || "Unable to delete complaint.",
       );

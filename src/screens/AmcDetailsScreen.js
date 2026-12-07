@@ -8,7 +8,6 @@ import {
     Animated,
     ActivityIndicator,
     RefreshControl,
-    Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { deleteAmc, fetchAmcDetails } from '../services/amcService';
 
@@ -84,7 +84,7 @@ export default function AmcDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to load AMC details.');
+            appAlert('Error', err?.message || 'Unable to load AMC details.');
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -122,7 +122,7 @@ export default function AmcDetailsScreen({ route, navigation }) {
 
     const handleDelete = () => {
         if (!amcId) return;
-        Alert.alert(
+        appAlert(
             'Delete AMC Contract',
             `Are you sure you want to delete AMC Contract #${amcId}?`,
             [
@@ -140,7 +140,7 @@ export default function AmcDetailsScreen({ route, navigation }) {
                                 await clearSession();
                                 return;
                             }
-                            Alert.alert('Delete Failed', err?.message || 'Unable to delete AMC contract.');
+                            appAlert('Delete Failed', err?.message || 'Unable to delete AMC contract.');
                         }
                     },
                 },

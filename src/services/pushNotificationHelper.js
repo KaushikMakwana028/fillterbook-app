@@ -10,11 +10,71 @@ const DEVICE_ID_KEY = '@filterbook_device_id';
 const PUSH_TOKEN_KEY = '@filterbook_expo_push_token';
 const LAST_SEEN_NOTIF_ID_KEY = '@filterbook_last_seen_notif_id';
 const EXPO_TOKEN_REGEX = /^(ExponentPushToken|ExpoPushToken)\[[^\s\[\]]+\]$/;
-const ANDROID_IMPORTANCE_MAX = 7; // Notifications.AndroidImportance.MAX
+const ANDROID_IMPORTANCE_MAX = Notifications.AndroidImportance?.MAX ?? 7;
+const REMOTE_PUSH_GRACE_MS = 4000;
+const MAX_DEBUG_LOGS = 40;
 
 let remotePushRegistered = false;
 let checkingNotifications = false;
 const alertListeners = new Set();
+const deliveredRemoteNotifIds = new Set();
+const scheduledFallbackNotifIds = new Set();
+const pendingFallbackTimers = new Set();
+const debugLogBuffer = [];
+
+function maskPushToken(token) {
+    const raw = String(token || '').trim();
+    if (!raw) return '[empty]';
+    const m = raw.match(/^(ExponentPushToken|ExpoPushToken)\[([^\]]+)\]$/);
+    if (m) {
+        const tail = m[2].length > 4 ? m[2].slice(-4) : '****';
+        return `${m[1]}[***${tail}]`;
+    }
+    return `[invalid:${raw.slice(-4)}]`;
+}
+
+function logNotifFlow(stage, message, context = null, isError = false) {
+    const entry = {
+        ts: new Date().toISOString(),
+        stage,
+        message,
+        context,
+        isError: Boolean(isError),
+    };
+    debugLogBuffer.push(entry);
+    if (debugLogBuffer.length > MAX_DEBUG_LOGS) {
+        debugLogBuffer.shift();
+    }
+
+    const prefix = `[NOTIF_FLOW][${stage}] ${message}`;
+    if (isError) {
+        if (context !== null) console.warn(prefix, context);
+        else console.warn(prefix);
+    } else if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        if (context !== null) console.log(prefix, context);
+        else console.log(prefix);
+    }
+}
+
+export function getNotificationDebugLogs() {
+    return [...debugLogBuffer];
+}
+
+export function isRemotePushRegistered() {
+    return remotePushRegistered;
+}
+
+export function markRemoteNotificationDelivered(data) {
+    const notifId = Number(
+        typeof data === 'object' && data !== null ? data.notification_id || data.id || 0 : data || 0
+    );
+    if (notifId > 0) {
+        deliveredRemoteNotifIds.add(notifId);
+        logNotifFlow('REMOTE_DELIVERED', 'Recorded remote push delivery on device', {
+            notificationId: notifId,
+        });
+    }
+}
 
 Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -30,11 +90,17 @@ export function isValidExpoToken(token) {
 }
 
 export function canUseRemotePush() {
-    if (Platform.OS === 'web' || !Device.isDevice) {
+    if (Platform.OS === 'web') {
+        logNotifFlow('CAPABILITY', 'Remote push disabled: web platform');
+        return false;
+    }
+    if (!Device.isDevice) {
+        logNotifFlow('CAPABILITY', 'Remote push disabled: running on emulator/simulator');
         return false;
     }
     // Expo Go on Android removed remote push notifications in SDK 53+
     if (Platform.OS === 'android' && isRunningInExpoGo()) {
+        logNotifFlow('CAPABILITY', 'Remote push disabled: running inside Android Expo Go');
         return false;
     }
     return true;
@@ -101,6 +167,10 @@ function getLastSeenKey(storeId) {
 
 export async function resetLastSeenNotificationId(storeId = 0) {
     remotePushRegistered = false;
+    pendingFallbackTimers.forEach((timerId) => clearTimeout(timerId));
+    pendingFallbackTimers.clear();
+    deliveredRemoteNotifIds.clear();
+    scheduledFallbackNotifIds.clear();
     try {
         const keys = [LAST_SEEN_NOTIF_ID_KEY];
         if (Number(storeId) > 0) {
@@ -115,12 +185,16 @@ export async function resetLastSeenNotificationId(storeId = 0) {
     }
 }
 
-async function ensureAndroidChannel() {
+export async function ensureAndroidChannel() {
     if (Platform.OS !== 'android') return;
     try {
         await Notifications.setNotificationChannelAsync('default', {
             name: 'Default Notifications',
             importance: ANDROID_IMPORTANCE_MAX,
+            lockscreenVisibility: Notifications.AndroidNotificationVisibility?.PUBLIC ?? 1,
+            showBadge: true,
+            enableLights: true,
+            enableVibrate: true,
             vibrationPattern: [0, 250, 250, 250],
             lightColor: '#0B5CAD',
             sound: 'default',
@@ -130,31 +204,45 @@ async function ensureAndroidChannel() {
     }
 }
 
-export async function ensureNotificationPermissionsAndChannel() {
+export async function ensureNotificationPermissionsAndChannel({ promptIfMissing = true } = {}) {
     if (Platform.OS === 'web') return false;
     try {
         await ensureAndroidChannel();
         const { status: existingStatus } = await Notifications.getPermissionsAsync();
         let finalStatus = existingStatus;
-        if (existingStatus !== 'granted') {
+        if (existingStatus !== 'granted' && promptIfMissing) {
             const { status } = await Notifications.requestPermissionsAsync();
             finalStatus = status;
         }
+        logNotifFlow('PERMISSION', 'Notification permission checked', {
+            os: Platform.OS,
+            existingStatus,
+            finalStatus,
+            promptIfMissing,
+            granted: finalStatus === 'granted',
+        }, finalStatus !== 'granted');
         return finalStatus === 'granted';
-    } catch {
+    } catch (err) {
+        logNotifFlow('PERMISSION_ERR', 'Permission/channel setup failed', { error: err?.message || String(err) }, true);
         return false;
     }
 }
 
-export async function getDevicePushMetadata() {
+export async function getDevicePushMetadata({ requestPermission = true } = {}) {
     const device_id = await getOrCreateDeviceId();
     const device_type = Platform.OS === 'ios' ? 'ios' : 'android';
     const device_name = Device.modelName || Device.deviceName || Platform.OS;
     const app_version = Constants?.expoConfig?.version || '1.0.0';
+    let native_fcm_token = '';
+    let native_token_error = '';
+    let expo_token_error = '';
 
     if (!canUseRemotePush()) {
         return {
             fcm_token: '',
+            native_fcm_token: '',
+            native_token_error: 'Remote push disabled on this runtime',
+            expo_token_error: 'Remote push disabled on this runtime',
             device_id,
             device_type,
             device_name,
@@ -163,10 +251,13 @@ export async function getDevicePushMetadata() {
     }
 
     try {
-        const granted = await ensureNotificationPermissionsAndChannel();
+        const granted = await ensureNotificationPermissionsAndChannel({ promptIfMissing: requestPermission });
         if (!granted) {
             return {
                 fcm_token: '',
+                native_fcm_token: '',
+                native_token_error: 'Notification permission not granted',
+                expo_token_error: 'Notification permission not granted',
                 device_id,
                 device_type,
                 device_name,
@@ -178,6 +269,29 @@ export async function getDevicePushMetadata() {
             Constants?.expoConfig?.extra?.eas?.projectId ||
             Constants?.easConfig?.projectId;
 
+        if (typeof Notifications.getDevicePushTokenAsync === 'function') {
+            try {
+                const nativeTokenRes = await Notifications.getDevicePushTokenAsync();
+                native_fcm_token = String(nativeTokenRes?.data || '').trim();
+                logNotifFlow('NATIVE_TOKEN', 'Native device push token inspected', {
+                    type: nativeTokenRes?.type || Platform.OS,
+                    hasToken: Boolean(native_fcm_token),
+                    tail: native_fcm_token ? native_fcm_token.slice(-6) : null,
+                }, !native_fcm_token);
+            } catch (nativeErr) {
+                native_token_error = nativeErr?.message || String(nativeErr);
+                logNotifFlow('NATIVE_TOKEN_ERR', 'Native FCM/APNs token lookup failed (check google-services.json / Firebase init)', {
+                    error: native_token_error,
+                }, true);
+            }
+        }
+
+        logNotifFlow('EXPO_TOKEN_REQ', 'Requesting Expo push token', {
+            projectId: projectId || null,
+            deviceId: device_id,
+            deviceName: device_name,
+        });
+
         const tokenRes = projectId
             ? await Notifications.getExpoPushTokenAsync({ projectId })
             : await Notifications.getExpoPushTokenAsync();
@@ -185,20 +299,37 @@ export async function getDevicePushMetadata() {
         const token = String(tokenRes?.data || '').trim();
         if (isValidExpoToken(token)) {
             await AsyncStorage.setItem(PUSH_TOKEN_KEY, token).catch(() => {});
+            logNotifFlow('EXPO_TOKEN_OK', 'Obtained valid Expo push token', {
+                token: maskPushToken(token),
+                projectId: projectId || null,
+            });
             return {
                 fcm_token: token,
+                native_fcm_token,
+                native_token_error,
+                expo_token_error: '',
                 device_id,
                 device_type,
                 device_name,
                 app_version,
             };
         }
+        expo_token_error = 'Invalid or empty Expo push token';
+        logNotifFlow('EXPO_TOKEN_INVALID', 'getExpoPushTokenAsync returned invalid/empty token', {
+            token: maskPushToken(token),
+        }, true);
     } catch (err) {
-        console.warn('Expo push token lookup skipped:', err?.message || err);
+        expo_token_error = err?.message || String(err);
+        logNotifFlow('EXPO_TOKEN_ERR', 'Expo push token lookup failed', {
+            error: expo_token_error,
+        }, true);
     }
 
     return {
         fcm_token: '',
+        native_fcm_token,
+        native_token_error,
+        expo_token_error,
         device_id,
         device_type,
         device_name,
@@ -206,7 +337,7 @@ export async function getDevicePushMetadata() {
     };
 }
 
-export async function registerDevicePushToken(explicitToken = '') {
+export async function registerDevicePushToken(explicitToken = '', { requestPermission = true } = {}) {
     try {
         const epochBefore = getSessionEpoch();
         const storeIdBefore = await getActiveStoreId();
@@ -215,7 +346,7 @@ export async function registerDevicePushToken(explicitToken = '') {
             return false;
         }
 
-        const meta = await getDevicePushMetadata();
+        const meta = await getDevicePushMetadata({ requestPermission });
         if (getSessionEpoch() !== epochBefore) {
             return false;
         }
@@ -223,16 +354,28 @@ export async function registerDevicePushToken(explicitToken = '') {
 
         if (!isValidExpoToken(token)) {
             remotePushRegistered = false;
+            logNotifFlow('REGISTER_SKIP', 'No valid Expo token to register with backend', {
+                storeId: storeIdBefore,
+                deviceId: meta.device_id,
+                token: maskPushToken(token),
+            }, true);
             return false;
         }
 
         await AsyncStorage.setItem(PUSH_TOKEN_KEY, token).catch(() => {});
+
+        logNotifFlow('REGISTER_API', 'Sending device token to /save_device_token', {
+            storeId: storeIdBefore,
+            deviceId: meta.device_id,
+            token: maskPushToken(token),
+        });
 
         await apiRequest(API_ENDPOINTS.SAVE_DEVICE_TOKEN, {
             method: 'POST',
             body: {
                 device_id: meta.device_id,
                 fcm_token: token,
+                ...(meta.native_fcm_token ? { native_fcm_token: meta.native_fcm_token } : {}),
                 device_type: meta.device_type,
                 device_name: meta.device_name,
                 app_version: meta.app_version,
@@ -242,17 +385,131 @@ export async function registerDevicePushToken(explicitToken = '') {
         const storeIdAfter = await getActiveStoreId();
         if (getSessionEpoch() !== epochBefore || storeIdAfter !== storeIdBefore) {
             remotePushRegistered = false;
+            logNotifFlow('REGISTER_STALE', 'Session changed during token registration', {
+                storeIdBefore,
+                storeIdAfter,
+            });
             return false;
         }
         remotePushRegistered = true;
+        logNotifFlow('REGISTER_OK', 'Device push token saved on backend', {
+            storeId: storeIdAfter,
+            token: maskPushToken(token),
+        });
         return true;
     } catch (err) {
         remotePushRegistered = false;
         if (!err?.isStaleSession) {
-            console.warn('Device push token sync skipped:', err?.message || err);
+            logNotifFlow('REGISTER_ERR', 'Device push token sync failed', {
+                status: err?.status || null,
+                error: err?.message || String(err),
+            }, true);
         }
         return false;
     }
+}
+
+/**
+ * Runs a full live push check: local permission, native FCM token, Expo token,
+ * backend token registration, test push send, and Expo receipt verification.
+ */
+export async function runPushDiagnosticsAndSelfTest() {
+    const lines = [];
+    let hasBlockingIssue = false;
+
+    const granted = await ensureNotificationPermissionsAndChannel({ promptIfMissing: true });
+    lines.push(`1. Notification Permission: ${granted ? 'Granted' : 'Denied'}`);
+    if (!granted) hasBlockingIssue = true;
+
+    const remoteSupported = canUseRemotePush();
+    lines.push(`2. Remote Push Supported: ${remoteSupported ? 'Yes (Built Device)' : 'No (Web/Emulator/Expo Go)'}`);
+    if (!remoteSupported) hasBlockingIssue = true;
+
+    const meta = await getDevicePushMetadata({ requestPermission: false });
+    lines.push(
+        meta.native_fcm_token
+            ? `3. Firebase Native FCM Token: OK (...${meta.native_fcm_token.slice(-6)})`
+            : `3. Firebase Native FCM Token: FAILED (${meta.native_token_error || 'missing'})`
+    );
+    if (!meta.native_fcm_token) hasBlockingIssue = true;
+
+    lines.push(
+        isValidExpoToken(meta.fcm_token)
+            ? `4. Expo Push Token: OK (${maskPushToken(meta.fcm_token)})`
+            : `4. Expo Push Token: FAILED (${meta.expo_token_error || 'missing'})`
+    );
+    if (!isValidExpoToken(meta.fcm_token)) hasBlockingIssue = true;
+
+    let saveOk = false;
+    let saveError = '';
+    if (isValidExpoToken(meta.fcm_token)) {
+        try {
+            await apiRequest(API_ENDPOINTS.SAVE_DEVICE_TOKEN, {
+                method: 'POST',
+                body: {
+                    device_id: meta.device_id,
+                    fcm_token: meta.fcm_token,
+                    ...(meta.native_fcm_token ? { native_fcm_token: meta.native_fcm_token } : {}),
+                    device_type: meta.device_type,
+                    device_name: meta.device_name,
+                    app_version: meta.app_version,
+                },
+                auth: true,
+            });
+            remotePushRegistered = true;
+            saveOk = true;
+        } catch (err) {
+            saveError = err?.message || String(err);
+        }
+    }
+    lines.push(saveOk ? '5. Server Token Sync: Saved' : `5. Server Token Sync: Failed (${saveError || 'no token'})`);
+    if (!saveOk) hasBlockingIssue = true;
+
+    let testMsg = 'Not run';
+    if (saveOk) {
+        try {
+            const testRes = await apiRequest(API_ENDPOINTS.TEST_NOTIFICATION, { method: 'POST', auth: true });
+            const sentCount = Number(testRes?.response?.sent_count ?? 0);
+            testMsg = testRes?.status ? `Sent (tickets ok: ${sentCount})` : (testRes?.message || 'Failed');
+        } catch (err) {
+            testMsg = `Failed (${err?.message || 'error'})`;
+            hasBlockingIssue = true;
+        }
+
+        // Wait briefly for Expo to process FCM delivery receipt
+        await new Promise((r) => setTimeout(r, 2500));
+        try {
+            const diagRes = await apiRequest(API_ENDPOINTS.NOTIFICATION_DIAGNOSTICS, { method: 'GET', auth: true });
+            const devicesCount = Array.isArray(diagRes?.data?.devices) ? diagRes.data.devices.length : 0;
+            lines.push(`6. Test Push Ticket: ${testMsg} | Saved Devices: ${devicesCount}`);
+
+            const rcMap = diagRes?.data?.fcm_receipts?.response?.data;
+            if (rcMap && typeof rcMap === 'object') {
+                const entries = Object.values(rcMap);
+                const firstErr = entries.find((item) => item?.status === 'error');
+                if (firstErr) {
+                    const errCode = firstErr?.details?.error || firstErr?.message || 'Error';
+                    hasBlockingIssue = true;
+                    lines.push(`7. FCM Delivery Receipt: ERROR (${errCode})`);
+                    if (errCode === 'InvalidCredentials') {
+                        lines.push('Fix: Upload Firebase Service Account JSON (FCM v1) in EAS Credentials OR at application/config/firebase-service-account.json on server.');
+                    }
+                } else if (entries.length > 0) {
+                    lines.push('7. FCM Delivery Receipt: Delivered OK to Firebase');
+                }
+            } else {
+                lines.push('7. FCM Delivery Receipt: Pending (check server notification_flow logs)');
+            }
+        } catch (diagErr) {
+            lines.push(`6. Test Push Ticket: ${testMsg}`);
+            lines.push(`7. Diagnostics Endpoint: Unavailable (${diagErr?.message || 'upload latest Auth.php'})`);
+        }
+    }
+
+    return {
+        ok: !hasBlockingIssue,
+        summary: lines.join('\n'),
+    };
 }
 
 export function buildPushDataFromNotification(n) {
@@ -268,7 +525,83 @@ export function buildPushDataFromNotification(n) {
         ...(type === 'emi' && refId > 0 ? { emi_id: refId } : {}),
         ...(type === 'order' && refId > 0 ? { order_id: refId } : {}),
         ...(type === 'amc' && refId > 0 ? { amc_id: refId } : {}),
+        ...(type === 'plan' ? { action: 'buy_plan', ...(refId > 0 ? { subscription_id: refId } : {}) } : {}),
     };
+}
+
+async function collectPresentedRemoteNotificationIds() {
+    if (Platform.OS === 'web' || typeof Notifications.getPresentedNotificationsAsync !== 'function') {
+        return;
+    }
+    try {
+        const presented = await Notifications.getPresentedNotificationsAsync();
+        if (!Array.isArray(presented)) return;
+        for (const notif of presented) {
+            const data = notif?.request?.content?.data;
+            const notifId = Number(data?.notification_id || 0);
+            if (notifId > 0) {
+                deliveredRemoteNotifIds.add(notifId);
+            }
+        }
+    } catch {
+        // Ignore unsupported runtime errors
+    }
+}
+
+async function scheduleLocalNotificationsForItems(items, sourceStage = 'POLL_LOCAL_FALLBACK', isFallbackWarning = false) {
+    const candidates = (Array.isArray(items) ? items : []).filter((item) => {
+        const id = Number(item?.id || 0);
+        if (id > 0 && (deliveredRemoteNotifIds.has(id) || scheduledFallbackNotifIds.has(id))) {
+            return false;
+        }
+        return true;
+    });
+
+    if (candidates.length === 0) {
+        return 0;
+    }
+
+    const granted = await ensureNotificationPermissionsAndChannel({ promptIfMissing: false });
+    logNotifFlow(sourceStage, 'Scheduling local notifications', {
+        count: candidates.length,
+        ids: candidates.map((i) => i.id),
+        granted,
+        remotePushRegistered,
+    }, isFallbackWarning || !granted);
+
+    if (!granted) {
+        return 0;
+    }
+
+    let scheduledCount = 0;
+    for (const item of candidates) {
+        const id = Number(item?.id || 0);
+        if (id > 0) {
+            scheduledFallbackNotifIds.add(id);
+        }
+        try {
+            await Notifications.scheduleNotificationAsync({
+                content: {
+                    title: item.title || 'New Notification',
+                    body: item.message || '',
+                    sound: 'default',
+                    data: buildPushDataFromNotification(item),
+                },
+                trigger: null,
+            });
+            scheduledCount += 1;
+        } catch (err) {
+            if (id > 0) {
+                scheduledFallbackNotifIds.delete(id);
+            }
+            logNotifFlow('LOCAL_SCHEDULE_ERR', 'scheduleNotificationAsync failed', {
+                id,
+                error: err?.message || String(err),
+            }, true);
+        }
+    }
+
+    return scheduledCount;
 }
 
 export async function checkForNewNotifications({ notifyIfNew = true } = {}) {
@@ -315,26 +648,50 @@ export async function checkForNewNotifications({ notifyIfNew = true } = {}) {
         const nextMaxId = Math.max(lastSeenId, ...newItems.map((item) => Number(item?.id || 0)));
         await AsyncStorage.setItem(scopedKey, String(nextMaxId)).catch(() => {});
 
-        if (notifyIfNew && !remotePushRegistered) {
-            const granted = await ensureNotificationPermissionsAndChannel();
-            if (granted) {
-                for (const item of newItems) {
-                    await Notifications.scheduleNotificationAsync({
-                        content: {
-                            title: item.title || 'New Notification',
-                            body: item.message || '',
-                            sound: 'default',
-                            data: buildPushDataFromNotification(item),
-                        },
-                        trigger: null,
-                    }).catch(() => {});
+        if (notifyIfNew) {
+            await collectPresentedRemoteNotificationIds();
+
+            if (!remotePushRegistered) {
+                await scheduleLocalNotificationsForItems(newItems, 'POLL_LOCAL_FALLBACK', false);
+            } else {
+                const pendingItems = newItems.filter((item) => {
+                    const id = Number(item?.id || 0);
+                    return !(id > 0 && (deliveredRemoteNotifIds.has(id) || scheduledFallbackNotifIds.has(id)));
+                });
+
+                logNotifFlow('POLL_NEW_ITEMS', 'New unread notifications detected via poll (remote push active)', {
+                    count: newItems.length,
+                    pendingRemoteCount: pendingItems.length,
+                    ids: newItems.map((i) => i.id),
+                });
+
+                if (pendingItems.length > 0) {
+                    const timerId = setTimeout(async () => {
+                        pendingFallbackTimers.delete(timerId);
+                        try {
+                            const activeAfterWait = await getActiveStoreId();
+                            if (getSessionEpoch() !== epochBefore || activeAfterWait !== storeIdAfter) {
+                                return;
+                            }
+                            await collectPresentedRemoteNotificationIds();
+                            await scheduleLocalNotificationsForItems(
+                                pendingItems,
+                                'REMOTE_TIMEOUT_LOCAL_FALLBACK',
+                                true
+                            );
+                        } catch {
+                            // Never throw from fallback timer
+                        }
+                    }, REMOTE_PUSH_GRACE_MS);
+                    pendingFallbackTimers.add(timerId);
                 }
             }
         }
 
         notifyNewNotificationListeners(newItems);
         return newItems;
-    } catch {
+    } catch (err) {
+        logNotifFlow('POLL_ERR', 'checkForNewNotifications failed', { error: err?.message || String(err) }, true);
         return [];
     } finally {
         checkingNotifications = false;

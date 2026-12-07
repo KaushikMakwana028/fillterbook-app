@@ -10,7 +10,6 @@ import {
     PanResponder,
     ActivityIndicator,
     RefreshControl,
-    Alert,
     Linking,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -20,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { fetchEmiDetails, updateEmiStatus } from '../services/emiService';
 
@@ -186,7 +186,7 @@ export default function EmiDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to load EMI details.');
+            appAlert('Error', err?.message || 'Unable to load EMI details.');
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -234,7 +234,7 @@ export default function EmiDetailsScreen({ route, navigation }) {
                 await clearSession();
                 return false;
             }
-            Alert.alert('Update Failed', err?.message || 'Unable to mark EMI as paid.');
+            appAlert('Update Failed', err?.message || 'Unable to mark EMI as paid.');
             return false;
         } finally {
             setUpdating(false);

@@ -9,7 +9,6 @@ import {
     Animated,
     KeyboardAvoidingView,
     Platform,
-    Alert,
     ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -19,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { fetchProfile, updateProfile } from '../services/profileService';
 
@@ -90,7 +90,7 @@ export default function ManageProfileScreen({ navigation }) {
 
     const handleSave = async () => {
         if (!form.storeName.trim() || !form.fullName.trim() || !form.email.trim()) {
-            Alert.alert('Required Fields', 'Please enter store name, full name, and email address.');
+            appAlert('Required Fields', 'Please enter store name, full name, and email address.');
             return;
         }
 
@@ -113,7 +113,7 @@ export default function ManageProfileScreen({ navigation }) {
                 await updateUser(res.data);
             }
 
-            Alert.alert('Profile Updated', res?.message || 'Your profile has been updated.', [
+            appAlert('Profile Updated', res?.message || 'Your profile has been updated.', [
                 { text: 'OK', onPress: () => navigation.goBack() },
             ]);
         } catch (err) {
@@ -122,7 +122,7 @@ export default function ManageProfileScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Update Failed', err?.message || 'Unable to update profile right now.');
+            appAlert('Update Failed', err?.message || 'Unable to update profile right now.');
         } finally {
             setSaving(false);
         }

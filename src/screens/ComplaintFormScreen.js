@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     Animated,
     KeyboardAvoidingView,
     Platform,
@@ -18,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { addComplaint } from '../services/complaintService';
 import { searchCustomersWithProducts } from '../services/amcService';
@@ -132,19 +132,19 @@ export default function ComplaintFormScreen({ navigation }) {
         if (saving) return;
         const cleanMobile = form.mobile.replace(/\D/g, '');
         if (!form.name.trim()) {
-            Alert.alert('Validation', 'Please enter customer name.');
+            appAlert('Validation', 'Please enter customer name.');
             return;
         }
         if (cleanMobile.length < 10) {
-            Alert.alert('Validation', 'Please enter a valid 10-digit mobile number.');
+            appAlert('Validation', 'Please enter a valid 10-digit mobile number.');
             return;
         }
         if (!form.product_name.trim()) {
-            Alert.alert('Validation', 'Please enter or select a product name.');
+            appAlert('Validation', 'Please enter or select a product name.');
             return;
         }
         if (!form.issue.trim()) {
-            Alert.alert('Validation', 'Please enter the complaint issue.');
+            appAlert('Validation', 'Please enter the complaint issue.');
             return;
         }
 
@@ -163,7 +163,7 @@ export default function ComplaintFormScreen({ navigation }) {
             };
             const res = await addComplaint(payload);
             checkForNewNotifications({ notifyIfNew: true }).catch(() => {});
-            Alert.alert('Complaint Added', res?.message || 'Complaint logged successfully.', [
+            appAlert('Complaint Added', res?.message || 'Complaint logged successfully.', [
                 { text: 'OK', onPress: () => navigation.goBack() },
             ]);
         } catch (err) {
@@ -172,7 +172,7 @@ export default function ComplaintFormScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to log complaint.');
+            appAlert('Error', err?.message || 'Unable to log complaint.');
         } finally {
             setSaving(false);
         }

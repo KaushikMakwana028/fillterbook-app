@@ -10,7 +10,6 @@ import {
     ActivityIndicator,
     RefreshControl,
     Modal,
-    Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
+import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { addCustomService, fetchServices } from '../services/serviceService';
 import MonthYearFilter from '../components/MonthYearFilter';
@@ -254,17 +254,17 @@ export default function ServicesScreen({ navigation }) {
         if (saving) return;
         const cleanMobile = form.mobile.replace(/\D/g, '');
         if (!form.customer_name.trim() || cleanMobile.length < 10 || !form.address.trim() || !form.product_name.trim()) {
-            Alert.alert('Required Fields', 'Please enter customer name, 10-digit mobile number, address, and product name.');
+            appAlert('Required Fields', 'Please enter customer name, 10-digit mobile number, address, and product name.');
             return;
         }
         const totalSrv = parseInt(form.total_services, 10) || 0;
         const intervalMonths = parseInt(form.service_interval, 10) || 0;
         if (totalSrv <= 0 || intervalMonths <= 0) {
-            Alert.alert('Validation', 'Total services and interval (months) must be greater than 0.');
+            appAlert('Validation', 'Total services and interval (months) must be greater than 0.');
             return;
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(form.start_service_date.trim())) {
-            Alert.alert('Validation', 'Start date must be in YYYY-MM-DD format.');
+            appAlert('Validation', 'Start date must be in YYYY-MM-DD format.');
             return;
         }
 
@@ -281,7 +281,7 @@ export default function ServicesScreen({ navigation }) {
             });
             setAddVisible(false);
             setSearch('');
-            Alert.alert('Added', res?.message || 'Service schedule added successfully.');
+            appAlert('Added', res?.message || 'Service schedule added successfully.');
             loadServices({ searchText: '', targetPage: 1 });
         } catch (err) {
             if (err?.isStaleSession) return;
@@ -289,7 +289,7 @@ export default function ServicesScreen({ navigation }) {
                 await clearSession();
                 return;
             }
-            Alert.alert('Error', err?.message || 'Unable to add service schedule.');
+            appAlert('Error', err?.message || 'Unable to add service schedule.');
         } finally {
             setSaving(false);
         }
