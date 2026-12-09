@@ -109,6 +109,7 @@ export const API_ENDPOINTS = {
     NOTIFICATION_DELETE: '/delete_notification',
     TEST_NOTIFICATION: '/test_notification',
     NOTIFICATION_DIAGNOSTICS: '/notification_diagnostics',
+    NOTIFICATION_SETTINGS: '/notification_settings',
 
     // Plans & Payments
     PLAN_LIST: '/get_plan',

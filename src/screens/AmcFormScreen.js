@@ -68,8 +68,8 @@ export default function AmcFormScreen({ route, navigation }) {
     const [customerProducts, setCustomerProducts] = useState([]);
     const [saving, setSaving] = useState(false);
 
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-    const slideAnim = useRef(new Animated.Value(20)).current;
+    const [fadeAnim] = useState(() => new Animated.Value(0));
+    const [slideAnim] = useState(() => new Animated.Value(20));
     const searchTimer = useRef(null);
     const customerSearchSeqRef = useRef(0);
 

@@ -18,6 +18,7 @@ import * as Notifications from 'expo-notifications';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
+import { appAlert } from '../context/AlertContext';
 import { fetchDashboard } from '../services/homeService';
 import {
     canUseRemotePush,
@@ -104,19 +105,19 @@ const getComplaintStatusColor = (status, label) => {
 
 export default function HomeScreen({ navigation }) {
     const insets = useSafeAreaInsets();
-    const { user: authUser, clearSession } = useAuth();
+    const { user: authUser, clearSession, planExpired, planStatus, logout } = useAuth();
     const [selectedBar, setSelectedBar] = useState(0);
     const [dashboard, setDashboard] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
     const requestedPermissionUserRef = useRef(0);
 
     // Animation values
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-    const slideAnim = useRef(new Animated.Value(20)).current;
-    const staggerAnims = useRef(Array.from({ length: 10 }, () => new Animated.Value(0))).current;
+    const [fadeAnim] = useState(() => new Animated.Value(0));
+    const [slideAnim] = useState(() => new Animated.Value(20));
+    const [staggerAnims] = useState(() => Array.from({ length: 10 }, () => new Animated.Value(0)));
 
     // Chart bar animations (6 visible bars)
-    const barAnims = useRef(Array.from({ length: 6 }, () => new Animated.Value(0))).current;
+    const [barAnims] = useState(() => Array.from({ length: 6 }, () => new Animated.Value(0)));
 
     const animateBars = useCallback(() => {
         barAnims.forEach((anim) => anim.setValue(0));
@@ -226,6 +227,41 @@ export default function HomeScreen({ navigation }) {
             unsubAlerts();
         };
     }, [loadDashboard]);
+
+    const guardedNavigate = useCallback(
+        (routeName, params) => {
+            if (!routeName) return;
+            if (planExpired && routeName !== 'Plans') {
+                appAlert(
+                    'Plan Expired',
+                    'Your subscription plan has expired. Please buy a plan to access this section and view notifications.',
+                    [
+                        { text: 'Later', style: 'cancel' },
+                        { text: 'Buy Plan', onPress: () => navigation.navigate('Plans') },
+                    ],
+                    { type: 'warning' }
+                );
+                return;
+            }
+            if (params !== undefined) {
+                navigation.navigate(routeName, params);
+            } else {
+                navigation.navigate(routeName);
+            }
+        },
+        [navigation, planExpired]
+    );
+
+    const handleExpiredLogout = useCallback(() => {
+        appAlert(
+            'Log Out',
+            'Are you sure you want to log out of FilterBook?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Log Out', style: 'destructive', onPress: () => logout() },
+            ]
+        );
+    }, [logout]);
 
     const summary = dashboard?.summary || {};
     const userName = dashboard?.user?.name || authUser?.name || 'User';
@@ -348,23 +384,43 @@ export default function HomeScreen({ navigation }) {
                         style={[styles.banner, { paddingTop: insets.top + 20 }]}
                     >
                         <View style={styles.headerRow}>
-                            <View>
+                            <View style={{ flex: 1, paddingRight: 10 }}>
                                 <Text style={styles.hello}>{getGreeting()}, {userName}</Text>
                                 <Text style={styles.helloSub}>{todayServices} service jobs today, {pendingServices} pending services</Text>
                             </View>
-                            <TouchableOpacity
-                                style={styles.headerIconBtn}
-                                onPress={() => navigation.navigate('Notifications')}
-                            >
-                                <Ionicons name="notifications-outline" size={22} color={colors.white} />
-                                {unreadNotifications > 0 ? (
-                                    <View style={styles.notificationBadge}>
-                                        <Text style={styles.notificationBadgeText}>
-                                            {unreadNotifications > 99 ? '99+' : unreadNotifications}
-                                        </Text>
-                                    </View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                {planExpired ? (
+                                    <>
+                                        <TouchableOpacity
+                                            activeOpacity={0.85}
+                                            style={styles.headerPlanBtn}
+                                            onPress={() => navigation.navigate('Plans')}
+                                        >
+                                            <Ionicons name="sparkles" size={14} color="#92400E" />
+                                            <Text style={styles.headerPlanBtnText}>Plans</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={styles.headerIconBtn}
+                                            onPress={handleExpiredLogout}
+                                        >
+                                            <Ionicons name="log-out-outline" size={21} color={colors.white} />
+                                        </TouchableOpacity>
+                                    </>
                                 ) : null}
-                            </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={styles.headerIconBtn}
+                                    onPress={() => guardedNavigate('Notifications')}
+                                >
+                                    <Ionicons name="notifications-outline" size={22} color={colors.white} />
+                                    {unreadNotifications > 0 ? (
+                                        <View style={styles.notificationBadge}>
+                                            <Text style={styles.notificationBadgeText}>
+                                                {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                                            </Text>
+                                        </View>
+                                    ) : null}
+                                </TouchableOpacity>
+                            </View>
                         </View>
                     </LinearGradient>
                 </Animated.View>
@@ -384,6 +440,32 @@ export default function HomeScreen({ navigation }) {
                         </Animated.View>
                     ))}
                 </View>
+
+                {planExpired ? (
+                    <View style={styles.expiredBannerCard}>
+                        <View style={styles.expiredBannerRow}>
+                            <View style={styles.expiredIconCircle}>
+                                <Ionicons name="lock-closed-outline" size={20} color="#B45309" />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.expiredTitle}>
+                                    {planStatus?.plan_name ? `${planStatus.plan_name} Expired` : 'Subscription Plan Expired'}
+                                </Text>
+                                <Text style={styles.expiredSub}>
+                                    Only Home and Plans are available. Buy a plan to unlock Services, EMI, AMC, Orders & Notifications.
+                                </Text>
+                            </View>
+                        </View>
+                        <TouchableOpacity
+                            activeOpacity={0.85}
+                            style={styles.expiredBuyBtn}
+                            onPress={() => navigation.navigate('Plans')}
+                        >
+                            <Ionicons name="sparkles-outline" size={16} color={colors.white} />
+                            <Text style={styles.expiredBuyText}>Buy Plan to Unlock</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : null}
 
                 {/* --- ORDERS & REVENUE CHART --- */}
                 <Animated.View style={[styles.card, getStaggerStyle(4)]}>
@@ -461,7 +543,7 @@ export default function HomeScreen({ navigation }) {
 
                 {/* --- COMPLAINTS OVERVIEW --- */}
                 <Animated.View style={[styles.card, getStaggerStyle(5)]}>
-                    <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.navigate('Complaints')}>
+                    <TouchableOpacity activeOpacity={0.85} onPress={() => guardedNavigate('Complaints')}>
                         <View style={styles.complaintsHeaderRow}>
                             <View>
                                 <Text style={styles.cardTitle}>Complaints</Text>
@@ -516,7 +598,7 @@ export default function HomeScreen({ navigation }) {
                                         key={act.id}
                                         activeOpacity={0.78}
                                         style={styles.actionTile}
-                                        onPress={() => act.route && navigation.navigate(act.route)}
+                                        onPress={() => act.route && guardedNavigate(act.route)}
                                     >
                                         <View style={[styles.actionIconBox, { backgroundColor: act.bg }]}>
                                             <Ionicons name={act.icon} size={20} color={act.color} />
@@ -535,7 +617,7 @@ export default function HomeScreen({ navigation }) {
                 <Animated.View style={[styles.card, getStaggerStyle(7)]}>
                     <View style={[styles.cardHeader, { marginBottom: 10 }]}>
                         <Text style={styles.cardTitle}>Recent complaints</Text>
-                        <TouchableOpacity onPress={() => navigation.navigate('Complaints')}>
+                        <TouchableOpacity onPress={() => guardedNavigate('Complaints')}>
                             <Text style={styles.linkText}>View all</Text>
                         </TouchableOpacity>
                     </View>
@@ -549,7 +631,7 @@ export default function HomeScreen({ navigation }) {
                                 key={item.id || i}
                                 activeOpacity={0.7}
                                 style={[styles.complaintRow, i === recentComplaints.length - 1 && { borderBottomWidth: 0 }]}
-                                onPress={() => item.rawId && navigation.navigate('ComplaintDetails', { complaintId: item.rawId })}
+                                onPress={() => item.rawId && guardedNavigate('ComplaintDetails', { complaintId: item.rawId })}
                             >
                                 <View style={styles.complaintInfo}>
                                     <Text style={styles.complaintId}>{item.id} <Text style={styles.complaintCustomer}>{item.customer}</Text></Text>
@@ -849,5 +931,70 @@ const styles = StyleSheet.create({
         lineHeight: 12,
         includeFontPadding: false,
         textAlign: 'center',
+    },
+    expiredBannerCard: {
+        backgroundColor: '#FFFBEB',
+        borderWidth: 1,
+        borderColor: '#FDE68A',
+        borderRadius: 18,
+        padding: 16,
+        marginHorizontal: 20,
+        marginTop: 6,
+        gap: 12,
+    },
+    expiredBannerRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+    },
+    expiredIconCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: '#FEF3C7',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    expiredTitle: {
+        fontSize: 15,
+        fontFamily: fonts.bold,
+        color: '#92400E',
+    },
+    expiredSub: {
+        fontSize: 12,
+        fontFamily: fonts.medium,
+        color: '#B45309',
+        marginTop: 3,
+        lineHeight: 17,
+    },
+    expiredBuyBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 7,
+        backgroundColor: colors.primary,
+        borderRadius: 12,
+        paddingVertical: 11,
+    },
+    expiredBuyText: {
+        color: colors.white,
+        fontSize: 13.5,
+        fontFamily: fonts.bold,
+    },
+    headerPlanBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        backgroundColor: '#FEF3C7',
+        borderWidth: 1,
+        borderColor: '#FDE68A',
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 20,
+    },
+    headerPlanBtnText: {
+        color: '#92400E',
+        fontSize: 12.5,
+        fontFamily: fonts.bold,
     },
 });

@@ -61,19 +61,21 @@ export default function ComplaintsScreen({ navigation }) {
     const [loadingPage, setLoadingPage] = useState(false);
     const [error, setError] = useState('');
 
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-    const slideAnim = useRef(new Animated.Value(20)).current;
+    const [fadeAnim] = useState(() => new Animated.Value(0));
+    const [slideAnim] = useState(() => new Animated.Value(20));
     const searchTimer = useRef(null);
     const scrollRef = useRef(null);
     const requestSeqRef = useRef(0);
     const resetPageOnFocusRef = useRef(false);
     const stateRef = useRef({ search: '', status: '', page: 1, hasItems: false });
-    stateRef.current = {
-        search,
-        status: statusFilter,
-        page,
-        hasItems: complaints.length > 0,
-    };
+    useEffect(() => {
+        stateRef.current = {
+            search,
+            status: statusFilter,
+            page,
+            hasItems: complaints.length > 0,
+        };
+    });
 
     useEffect(() => {
         Animated.parallel([

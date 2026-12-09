@@ -34,10 +34,10 @@ export default function OtpVerifyScreen({ navigation, route }) {
     const [resending, setResending] = useState(false);
     const inputs = useRef([]);
 
-    const cardSlide = useRef(new Animated.Value(80)).current;
-    const cardFade = useRef(new Animated.Value(0)).current;
-    const boxAnims = useRef(Array.from({ length: OTP_LENGTH }, () => new Animated.Value(0))).current;
-    const buttonScale = useRef(new Animated.Value(1)).current;
+    const [cardSlide] = useState(() => new Animated.Value(80));
+    const [cardFade] = useState(() => new Animated.Value(0));
+    const [boxAnims] = useState(() => Array.from({ length: OTP_LENGTH }, () => new Animated.Value(0)));
+    const [buttonScale] = useState(() => new Animated.Value(1));
 
     useEffect(() => {
         Animated.parallel([

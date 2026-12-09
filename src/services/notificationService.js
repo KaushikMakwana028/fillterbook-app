@@ -40,6 +40,21 @@ export function deleteNotification(notificationId) {
     });
 }
 
+export function fetchNotificationSettings() {
+    return apiRequest(API_ENDPOINTS.NOTIFICATION_SETTINGS, {
+        method: 'GET',
+        auth: true,
+    });
+}
+
+export function saveNotificationSettings(payload) {
+    return apiRequest(API_ENDPOINTS.NOTIFICATION_SETTINGS, {
+        method: 'POST',
+        body: payload,
+        auth: true,
+    });
+}
+
 const TYPE_META_MAP = {
     service: {
         label: 'Service',
@@ -94,6 +109,24 @@ const TYPE_META_MAP = {
         routeName: 'Plans',
         paramKey: null,
         actionLabel: 'View Plans & Renew',
+    },
+    customer: {
+        label: 'Customer',
+        icon: 'person-outline',
+        color: '#0284C7',
+        bg: '#E0F2FE',
+        routeName: 'CustomerDetails',
+        paramKey: 'customerId',
+        actionLabel: 'View Customer Details',
+    },
+    product: {
+        label: 'Product',
+        icon: 'cube-outline',
+        color: '#059669',
+        bg: '#D1FAE5',
+        routeName: 'ProductDetails',
+        paramKey: 'productId',
+        actionLabel: 'View Product Details',
     },
     default: {
         label: 'Alert',

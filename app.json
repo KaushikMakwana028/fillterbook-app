@@ -40,7 +40,8 @@
           "defaultChannel": "default",
           "enableBackgroundRemoteNotifications": true
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     View,
     Text,
@@ -44,13 +44,9 @@ const formatServiceDate = (dateStr) => {
 };
 
 const SwipeToComplete = ({ completed, updating, onComplete }) => {
-    const pan = useRef(new Animated.Value(completed ? MAX_SWIPE : 0)).current;
-    const completedRef = useRef(completed);
-    const updatingRef = useRef(updating);
-    const onCompleteRef = useRef(onComplete);
+    const [pan] = useState(() => new Animated.Value(completed ? MAX_SWIPE : 0));
 
     useEffect(() => {
-        completedRef.current = completed;
         Animated.spring(pan, {
             toValue: completed ? MAX_SWIPE : 0,
             useNativeDriver: false,
@@ -59,18 +55,10 @@ const SwipeToComplete = ({ completed, updating, onComplete }) => {
         }).start();
     }, [completed, pan]);
 
-    useEffect(() => {
-        updatingRef.current = updating;
-    }, [updating]);
-
-    useEffect(() => {
-        onCompleteRef.current = onComplete;
-    }, [onComplete]);
-
-    const panResponder = useRef(
-        PanResponder.create({
-            onStartShouldSetPanResponder: () => !completedRef.current && !updatingRef.current,
-            onMoveShouldSetPanResponder: () => !completedRef.current && !updatingRef.current,
+    const panResponder = useMemo(
+        () => PanResponder.create({
+            onStartShouldSetPanResponder: () => !completed && !updating,
+            onMoveShouldSetPanResponder: () => !completed && !updating,
             onPanResponderMove: (e, gesture) => {
                 const x = Math.max(0, Math.min(gesture.dx, MAX_SWIPE));
                 pan.setValue(x);
@@ -82,7 +70,7 @@ const SwipeToComplete = ({ completed, updating, onComplete }) => {
                         useNativeDriver: false,
                         bounciness: 0,
                     }).start(async () => {
-                        const ok = await onCompleteRef.current?.();
+                        const ok = await onComplete?.();
                         if (!ok) {
                             Animated.spring(pan, {
                                 toValue: 0,
@@ -101,8 +89,9 @@ const SwipeToComplete = ({ completed, updating, onComplete }) => {
                     }).start();
                 }
             },
-        })
-    ).current;
+        }),
+        [completed, updating, onComplete, pan]
+    );
 
     const fillWidth = pan.interpolate({
         inputRange: [0, MAX_SWIPE],
@@ -152,8 +141,8 @@ export default function ServiceDetailsScreen({ route, navigation }) {
     const [refreshing, setRefreshing] = useState(false);
     const [updating, setUpdating] = useState(false);
 
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-    const slideAnim = useRef(new Animated.Value(20)).current;
+    const [fadeAnim] = useState(() => new Animated.Value(0));
+    const [slideAnim] = useState(() => new Animated.Value(20));
 
     useEffect(() => {
         Animated.parallel([

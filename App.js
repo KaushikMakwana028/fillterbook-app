@@ -53,6 +53,7 @@ import ManageProfileScreen from './src/screens/ManageProfileScreen';
 import CustomerDetailsScreen from './src/screens/CustomerDetailsScreen';
 import NotificationDetailsScreen from './src/screens/NotificationDetailsScreen';
 import NotificationsScreen from './src/screens/NotificationsScreen';
+import NotificationSettingsScreen from './src/screens/NotificationSettingsScreen';
 import ProductsScreen from './src/screens/ProductsScreen';
 import ProductDetailsScreen from './src/screens/ProductDetailsScreen';
 import EmiScreen from './src/screens/EmiScreen';
@@ -95,9 +96,14 @@ function AppNavigator() {
   });
   const { isAuthenticated, authLoading, user, planExpired, refreshPlanStatus, setPlanStatus } = useAuth();
   const activeUserId = Number(user?.id || 0);
+  const planExpiredRef = useRef(Boolean(planExpired));
   const pendingPushTarget = useRef(null);
   const handledNotifIds = useRef(new Set());
   const lastNotificationResponse = Notifications.useLastNotificationResponse();
+
+  useEffect(() => {
+    planExpiredRef.current = Boolean(planExpired);
+  }, [planExpired]);
 
   const flushPendingPushNavigation = useCallback(() => {
     const target = pendingPushTarget.current;
@@ -110,11 +116,15 @@ function AppNavigator() {
     if (target.storeId > 0 && activeUserId > 0 && target.storeId !== activeUserId) {
       return;
     }
+    if (planExpired) {
+      navigationRef.navigate('Plans');
+      return;
+    }
     if (target.notificationId > 0) {
       markNotificationRead(target.notificationId).catch(() => {});
     }
     navigationRef.navigate(target.name, target.params);
-  }, [fontsLoaded, authLoading, isAuthenticated, activeUserId]);
+  }, [fontsLoaded, authLoading, isAuthenticated, activeUserId, planExpired]);
 
   const handleNotificationResponse = useCallback((response) => {
     if (!response) return;
@@ -274,11 +284,13 @@ function AppNavigator() {
         }
 
         if (cancelled) return;
-        await checkForNewNotifications({ notifyIfNew: false });
+        if (!planExpiredRef.current) {
+          await checkForNewNotifications({ notifyIfNew: false });
+        }
         if (cancelled) return;
 
         pollTimer = setInterval(() => {
-          if (AppState.currentState === 'active') {
+          if (AppState.currentState === 'active' && !planExpiredRef.current) {
             checkForNewNotifications({ notifyIfNew: true });
           }
         }, 10000);
@@ -289,7 +301,9 @@ function AppNavigator() {
             if (canUseRemotePush() && !isRemotePushRegistered()) {
               registerDevicePushToken('', { requestPermission: false });
             }
-            checkForNewNotifications({ notifyIfNew: true });
+            if (!planExpiredRef.current) {
+              checkForNewNotifications({ notifyIfNew: true });
+            }
           }
         });
       } catch {
@@ -327,12 +341,9 @@ function AppNavigator() {
         {isAuthenticated ? (
           planExpired ? (
             <>
-              {/* Plan Expired Gate - blocks all CRM modules until renewed */}
-              <Stack.Screen name="PlanExpired" component={PlanExpiredScreen} />
+              {/* Plan Expired Limitation - only Home and Plans allowed */}
+              <Stack.Screen name="Main" component={MainTabs} />
               <Stack.Screen name="Plans" component={PlansScreen} />
-              <Stack.Screen name="ContactUs" component={ContactUsScreen} />
-              <Stack.Screen name="AboutUs" component={AboutUsScreen} />
-              <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
             </>
           ) : (
             <>
@@ -355,6 +366,7 @@ function AppNavigator() {
               <Stack.Screen name="ComplaintForm" component={ComplaintFormScreen} />
               <Stack.Screen name="Notifications" component={NotificationsScreen} />
               <Stack.Screen name="NotificationDetails" component={NotificationDetailsScreen} />
+              <Stack.Screen name="NotificationSettings" component={NotificationSettingsScreen} />
               <Stack.Screen name="Plans" component={PlansScreen} />
               <Stack.Screen name="ContactUs" component={ContactUsScreen} />
               <Stack.Screen name="AboutUs" component={AboutUsScreen} />

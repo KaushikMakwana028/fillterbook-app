@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     View,
     Text,
@@ -49,9 +49,9 @@ export default function ProfileScreen({ navigation }) {
         phone: authUser?.mobile || '',
     };
 
-    const avatarScale = useRef(new Animated.Value(0)).current;
-    const cardSlide = useRef(new Animated.Value(50)).current;
-    const cardFade = useRef(new Animated.Value(0)).current;
+    const [avatarScale] = useState(() => new Animated.Value(0));
+    const [cardSlide] = useState(() => new Animated.Value(50));
+    const [cardFade] = useState(() => new Animated.Value(0));
 
     useEffect(() => {
         Animated.parallel([
@@ -166,6 +166,12 @@ export default function ProfileScreen({ navigation }) {
                         icon="warning-outline"
                         label="Complaints"
                         onPress={() => navigation.navigate('Complaints')}
+                    />
+                    <MenuRow
+                        icon="time-outline"
+                        label="Notification Settings"
+                        value="Service, EMI, AMC & Plan times"
+                        onPress={() => navigation.navigate('NotificationSettings')}
                         isLast
                     />
                 </Animated.View>

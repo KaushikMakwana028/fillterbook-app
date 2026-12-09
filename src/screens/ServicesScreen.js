@@ -76,8 +76,8 @@ export default function ServicesScreen({ navigation }) {
         start_service_date: getTodayIso(),
     });
 
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-    const slideAnim = useRef(new Animated.Value(20)).current;
+    const [fadeAnim] = useState(() => new Animated.Value(0));
+    const [slideAnim] = useState(() => new Animated.Value(20));
     const searchTimer = useRef(null);
     const scrollRef = useRef(null);
     const requestSeqRef = useRef(0);
@@ -89,14 +89,16 @@ export default function ServicesScreen({ navigation }) {
         page: 1,
         hasItems: false,
     });
-    stateRef.current = {
-        search,
-        status: statusFilter,
-        month: monthFilter,
-        year: yearFilter,
-        page,
-        hasItems: services.length > 0,
-    };
+    useEffect(() => {
+        stateRef.current = {
+            search,
+            status: statusFilter,
+            month: monthFilter,
+            year: yearFilter,
+            page,
+            hasItems: services.length > 0,
+        };
+    });
 
     useEffect(() => {
         Animated.parallel([

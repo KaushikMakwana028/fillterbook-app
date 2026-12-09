@@ -525,6 +525,8 @@ export function buildPushDataFromNotification(n) {
         ...(type === 'emi' && refId > 0 ? { emi_id: refId } : {}),
         ...(type === 'order' && refId > 0 ? { order_id: refId } : {}),
         ...(type === 'amc' && refId > 0 ? { amc_id: refId } : {}),
+        ...(type === 'customer' && refId > 0 ? { customer_id: refId } : {}),
+        ...(type === 'product' && refId > 0 ? { product_id: refId } : {}),
         ...(type === 'plan' ? { action: 'buy_plan', ...(refId > 0 ? { subscription_id: refId } : {}) } : {}),
     };
 }
@@ -743,6 +745,22 @@ export function resolveRouteFromPushData(data) {
         return {
             name: 'AmcDetails',
             params: { amcId },
+        };
+    }
+
+    const customerId = Number(data.customer_id || (type === 'customer' ? refId : 0));
+    if (type === 'customer' && customerId > 0) {
+        return {
+            name: 'CustomerDetails',
+            params: { customerId },
+        };
+    }
+
+    const productId = Number(data.product_id || (type === 'product' ? refId : 0));
+    if (type === 'product' && productId > 0) {
+        return {
+            name: 'ProductDetails',
+            params: { productId },
         };
     }
 

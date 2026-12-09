@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     View,
     Text,
@@ -30,10 +30,10 @@ export default function SignupScreen({ navigation }) {
     const [agree, setAgree] = useState(false);
     const [loading, setLoading] = useState(false);
 
-    const cardSlide = useRef(new Animated.Value(80)).current;
-    const cardFade = useRef(new Animated.Value(0)).current;
-    const buttonScale = useRef(new Animated.Value(1)).current;
-    const checkboxScale = useRef(new Animated.Value(1)).current;
+    const [cardSlide] = useState(() => new Animated.Value(80));
+    const [cardFade] = useState(() => new Animated.Value(0));
+    const [buttonScale] = useState(() => new Animated.Value(1));
+    const [checkboxScale] = useState(() => new Animated.Value(1));
 
     useEffect(() => {
         Animated.parallel([

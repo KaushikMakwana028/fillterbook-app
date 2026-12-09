@@ -62,8 +62,8 @@ export default function NotificationsScreen({ navigation }) {
     const [deletingId, setDeletingId] = useState(null);
     const [error, setError] = useState('');
 
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-    const slideAnim = useRef(new Animated.Value(20)).current;
+    const [fadeAnim] = useState(() => new Animated.Value(0));
+    const [slideAnim] = useState(() => new Animated.Value(20));
     const scrollRef = useRef(null);
     const requestSeqRef = useRef(0);
     const stateRef = useRef({
@@ -71,11 +71,13 @@ export default function NotificationsScreen({ navigation }) {
         page: 1,
         hasItems: false,
     });
-    stateRef.current = {
-        status: statusFilter,
-        page,
-        hasItems: notifications.length > 0,
-    };
+    useEffect(() => {
+        stateRef.current = {
+            status: statusFilter,
+            page,
+            hasItems: notifications.length > 0,
+        };
+    });
 
     useEffect(() => {
         Animated.parallel([
@@ -311,17 +313,24 @@ export default function NotificationsScreen({ navigation }) {
                         <View style={styles.headerActionsRow}>
                             <TouchableOpacity
                                 activeOpacity={0.8}
-                                style={styles.diagBtn}
+                                style={styles.headerActionCircle}
+                                onPress={() => navigation.navigate('NotificationSettings')}
+                                accessibilityLabel="Notification time settings"
+                            >
+                                <Ionicons name="time-outline" size={19} color={colors.white} />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                activeOpacity={0.8}
+                                style={styles.headerActionCircle}
                                 onPress={handleCheckPushDiagnostics}
                                 disabled={checkingPush}
+                                accessibilityLabel="Test push notifications"
                             >
                                 {checkingPush ? (
                                     <ActivityIndicator size="small" color={colors.white} />
                                 ) : (
-                                    <>
-                                        <Ionicons name="pulse-outline" size={15} color={colors.white} />
-                                        <Text style={styles.markAllText}>Test Push</Text>
-                                    </>
+                                    <Ionicons name="pulse-outline" size={19} color={colors.white} />
                                 )}
                             </TouchableOpacity>
 
@@ -341,11 +350,7 @@ export default function NotificationsScreen({ navigation }) {
                                         </>
                                     )}
                                 </TouchableOpacity>
-                            ) : (
-                                <View style={styles.bellIconWrap}>
-                                    <Ionicons name="notifications-outline" size={21} color={colors.white} />
-                                </View>
-                            )}
+                            ) : null}
                         </View>
                     </View>
 
@@ -566,16 +571,15 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 8,
     },
-    diagBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        paddingVertical: 7,
-        paddingHorizontal: 11,
-        borderRadius: 20,
-        backgroundColor: 'rgba(255,255,255,0.18)',
+    headerActionCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(255,255,255,0.2)',
         borderWidth: 1,
         borderColor: 'rgba(255,255,255,0.28)',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     markAllBtn: {
         flexDirection: 'row',

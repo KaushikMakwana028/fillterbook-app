@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet, Animated, Easing } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,9 +8,9 @@ import { fonts } from '../theme/typography';
 
 export default function Header({ onBack }) {
     const insets = useSafeAreaInsets();
-    const fade = useRef(new Animated.Value(0)).current;
-    const scale = useRef(new Animated.Value(0.8)).current;
-    const float = useRef(new Animated.Value(0)).current;
+    const [fade] = useState(() => new Animated.Value(0));
+    const [scale] = useState(() => new Animated.Value(0.8));
+    const [float] = useState(() => new Animated.Value(0));
 
     useEffect(() => {
         Animated.parallel([

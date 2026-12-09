@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     Animated,
     Image,
@@ -56,8 +56,8 @@ const HIGHLIGHTS = [
 export default function AboutUsScreen({ navigation }) {
     const insets = useSafeAreaInsets();
     const appVersion = Constants?.expoConfig?.version || '1.0.0';
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-    const slideAnim = useRef(new Animated.Value(20)).current;
+    const [fadeAnim] = useState(() => new Animated.Value(0));
+    const [slideAnim] = useState(() => new Animated.Value(20));
 
     useEffect(() => {
         Animated.parallel([

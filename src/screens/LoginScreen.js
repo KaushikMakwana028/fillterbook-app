@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     View,
     Text,
@@ -29,11 +29,11 @@ export default function LoginScreen({ navigation }) {
     const [focused, setFocused] = useState(false);
     const [loading, setLoading] = useState(false);
 
-    const cardSlide = useRef(new Animated.Value(80)).current;
-    const cardFade = useRef(new Animated.Value(0)).current;
-    const contentFade = useRef(new Animated.Value(0)).current;
-    const buttonScale = useRef(new Animated.Value(1)).current;
-    const shake = useRef(new Animated.Value(0)).current;
+    const [cardSlide] = useState(() => new Animated.Value(80));
+    const [cardFade] = useState(() => new Animated.Value(0));
+    const [contentFade] = useState(() => new Animated.Value(0));
+    const [buttonScale] = useState(() => new Animated.Value(1));
+    const [shake] = useState(() => new Animated.Value(0));
 
     useEffect(() => {
         Animated.parallel([

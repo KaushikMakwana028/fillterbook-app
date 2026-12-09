@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
     Animated,
     Modal,
@@ -100,8 +100,8 @@ export function appAlert(title, message = '', buttons = null, options = {}) {
 export function AlertProvider({ children }) {
     const [queue, setQueue] = useState([]);
     const current = queue[0] || null;
-    const scaleAnim = useRef(new Animated.Value(0.9)).current;
-    const opacityAnim = useRef(new Animated.Value(0)).current;
+    const [scaleAnim] = useState(() => new Animated.Value(0.9));
+    const [opacityAnim] = useState(() => new Animated.Value(0));
 
     const enqueueAlert = useCallback((item) => {
         setQueue((prev) => [...prev, item]);
