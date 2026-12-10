@@ -7,6 +7,7 @@ export const USER_KEY = '@filterbook_user';
 
 let sessionEpoch = 0;
 const planExpiredListeners = new Set();
+const planStatusListeners = new Set();
 
 export function subscribeToPlanExpired(listener) {
     if (typeof listener !== 'function') return () => {};
@@ -16,10 +17,29 @@ export function subscribeToPlanExpired(listener) {
     };
 }
 
+export function subscribeToPlanStatus(listener) {
+    if (typeof listener !== 'function') return () => {};
+    planStatusListeners.add(listener);
+    return () => {
+        planStatusListeners.delete(listener);
+    };
+}
+
 function notifyPlanExpired(data) {
     planExpiredListeners.forEach((listener) => {
         try {
             listener(data);
+        } catch {
+            // Ignore listener errors
+        }
+    });
+}
+
+function notifyPlanStatus(planStatus) {
+    if (!planStatus || typeof planStatus !== 'object') return;
+    planStatusListeners.forEach((listener) => {
+        try {
+            listener(planStatus);
         } catch {
             // Ignore listener errors
         }
@@ -110,6 +130,7 @@ export const API_ENDPOINTS = {
     TEST_NOTIFICATION: '/test_notification',
     NOTIFICATION_DIAGNOSTICS: '/notification_diagnostics',
     NOTIFICATION_SETTINGS: '/notification_settings',
+    NOTIFICATION_SCHEDULE: '/notification_schedule',
 
     // Plans & Payments
     PLAN_LIST: '/get_plan',
@@ -171,16 +192,47 @@ export async function apiRequest(endpoint, { method = 'GET', body = null, auth =
     try {
         data = text ? JSON.parse(text) : {};
     } catch {
-        throw new Error(
-            response.ok
-                ? 'Unexpected server response.'
-                : `Server error (${response.status}). Please try again.`
-        );
+        const trimmed = String(text || '').trim();
+        const firstObj = trimmed.indexOf('{');
+        const firstArr = trimmed.indexOf('[');
+        const startIdx = firstObj >= 0 && firstArr >= 0
+            ? Math.min(firstObj, firstArr)
+            : Math.max(firstObj, firstArr);
+        const endIdx = startIdx >= 0
+            ? Math.max(trimmed.lastIndexOf('}'), trimmed.lastIndexOf(']'))
+            : -1;
+        if (startIdx >= 0 && endIdx > startIdx) {
+            try {
+                data = JSON.parse(trimmed.slice(startIdx, endIdx + 1));
+            } catch {
+                data = null;
+            }
+        }
+        if (data === null) {
+            throw new Error(
+                response.ok
+                    ? 'Unexpected server response.'
+                    : `Server error (${response.status}). Please try again.`
+            );
+        }
+    }
+
+    if (data?.plan_status && typeof data.plan_status === 'object') {
+        notifyPlanStatus(data.plan_status);
+    } else if (data?.data?.plan_status && typeof data.data.plan_status === 'object') {
+        notifyPlanStatus(data.data.plan_status);
     }
 
     if (!response.ok || data?.status === false) {
-        if (data?.plan_expired === true) {
-            notifyPlanExpired(data);
+        if (data?.plan_expired === true || response.status === 403) {
+            if (data?.plan_expired === true || data?.action === 'buy_plan') {
+                notifyPlanExpired(data);
+                const planErr = new Error(data?.message || 'Your subscription plan has expired.');
+                planErr.status = 403;
+                planErr.data = data;
+                planErr.isPlanExpired = true;
+                throw planErr;
+            }
         }
         const message = data?.message || `Request failed (${response.status}).`;
         const error = new Error(message);

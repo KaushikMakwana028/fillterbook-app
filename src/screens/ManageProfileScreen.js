@@ -3,12 +3,9 @@ import {
     View,
     Text,
     TextInput,
-    ScrollView,
     TouchableOpacity,
     StyleSheet,
     Animated,
-    KeyboardAvoidingView,
-    Platform,
     ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -16,6 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { appAlert } from '../context/AlertContext';
@@ -65,7 +63,7 @@ export default function ManageProfileScreen({ navigation }) {
                 await updateUser(profile);
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -117,7 +115,7 @@ export default function ManageProfileScreen({ navigation }) {
                 { text: 'OK', onPress: () => navigation.goBack() },
             ]);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -129,12 +127,9 @@ export default function ManageProfileScreen({ navigation }) {
     };
 
     return (
-        <KeyboardAvoidingView
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <View style={styles.container}>
             <StatusBar style="light" />
-            <ScrollView
+            <KeyboardAwareScrollView
                 contentContainerStyle={{ paddingBottom: 40 }}
                 showsVerticalScrollIndicator={false}
             >
@@ -334,8 +329,8 @@ export default function ManageProfileScreen({ navigation }) {
 
                 </Animated.View>
 
-            </ScrollView>
-        </KeyboardAvoidingView>
+            </KeyboardAwareScrollView>
+        </View>
     );
 }
 

@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +13,7 @@ import { StatusBar } from "expo-status-bar";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAwareView } from "../components/KeyboardAwareScrollView";
 import { colors } from "../theme/colors";
 import { fonts } from "../theme/typography";
 import { appAlert } from "../context/AlertContext";
@@ -327,7 +326,7 @@ export default function OrderFormScreen({ route, navigation }) {
           setInventoryProducts(collected);
         }
       } catch (err) {
-        if (err?.isStaleSession || !active) return;
+        if (err?.isStaleSession || err?.isPlanExpired || !active) return;
         if (err?.status === 401) {
           await clearSession();
         }
@@ -384,7 +383,7 @@ export default function OrderFormScreen({ route, navigation }) {
         if (reqId !== customerSearchSeqRef.current) return;
         setCustomerResults(Array.isArray(res?.data) ? res.data : []);
       } catch (err) {
-        if (err?.isStaleSession || reqId !== customerSearchSeqRef.current) return;
+        if (err?.isStaleSession || err?.isPlanExpired || reqId !== customerSearchSeqRef.current) return;
         if (err?.status === 401) {
           await clearSession();
         }
@@ -442,7 +441,7 @@ export default function OrderFormScreen({ route, navigation }) {
         if (reqId !== productSearchSeqRef.current) return;
         setLiveSearchProducts(Array.isArray(res?.data) ? res.data : []);
       } catch (err) {
-        if (err?.isStaleSession || reqId !== productSearchSeqRef.current) return;
+        if (err?.isStaleSession || err?.isPlanExpired || reqId !== productSearchSeqRef.current) return;
         if (err?.status === 401) {
           await clearSession();
         }
@@ -728,7 +727,7 @@ export default function OrderFormScreen({ route, navigation }) {
         );
       }
     } catch (err) {
-      if (err?.isStaleSession) return;
+      if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
       if (err?.status === 401) {
         await clearSession();
         return;
@@ -744,20 +743,30 @@ export default function OrderFormScreen({ route, navigation }) {
 
   /* ------------------------------ render ------------------------------ */
 
+  const orderScrollRef = useRef(null);
+  const orderScrollOffsetRef = useRef(0);
+
   const orderCode =
     existingOrder?.order_code || `ORD-${String(orderId).padStart(5, "0")}`;
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardAwareView
       style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      scrollRef={orderScrollRef}
+      scrollOffsetRef={orderScrollOffsetRef}
+      bottomInsetOffset={74}
     >
       <StatusBar style="light" />
 
       <ScrollView
-        contentContainerStyle={{ paddingBottom: 24 }}
+        ref={orderScrollRef}
+        contentContainerStyle={{ paddingBottom: 32 }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        onScroll={(e) => {
+          orderScrollOffsetRef.current = Number(e?.nativeEvent?.contentOffset?.y || 0);
+        }}
+        scrollEventThrottle={16}
       >
         {/* --- HEADER (scrolls with content) --- */}
         <LinearGradient
@@ -1494,7 +1503,7 @@ export default function OrderFormScreen({ route, navigation }) {
           )}
         </TouchableOpacity>
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardAwareView>
   );
 }
 

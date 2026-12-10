@@ -20,6 +20,7 @@ import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { fetchAmcs } from '../services/amcService';
 import PaginationBar from '../components/PaginationBar';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 
 const AVATAR_COLORS = ['#EF4444', '#10B981', '#3B82F6', '#8B5CF6', '#F59E0B', '#EC4899'];
 const PER_PAGE = 10;
@@ -121,7 +122,7 @@ export default function AmcContractsScreen({ navigation }) {
             setPage(resolvedPage);
             setLastPage(resolvedLastPage);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -215,10 +216,11 @@ export default function AmcContractsScreen({ navigation }) {
             </Animated.View>
 
             {/* --- AMC LIST --- */}
-            <ScrollView
+            <KeyboardAwareScrollView
                 ref={scrollRef}
                 contentContainerStyle={{ paddingBottom: 96, paddingTop: 4 }}
                 showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -324,7 +326,7 @@ export default function AmcContractsScreen({ navigation }) {
                     onPageChange={handlePageChange}
                     itemLabel={totalCount === 1 ? 'contract' : 'contracts'}
                 />
-            </ScrollView>
+            </KeyboardAwareScrollView>
 
             {/* --- STICKY + ADD AMC BUTTON ABOVE BOTTOM BAR --- */}
             <TouchableOpacity

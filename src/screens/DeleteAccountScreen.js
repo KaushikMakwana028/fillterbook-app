@@ -2,9 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Animated,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
     StyleSheet,
     Text,
     TextInput,
@@ -15,6 +12,7 @@ import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { colors } from '../theme/colors';
@@ -81,10 +79,7 @@ export default function DeleteAccountScreen({ navigation }) {
     };
 
     return (
-        <KeyboardAvoidingView
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <View style={styles.container}>
             <StatusBar style="light" />
 
             <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
@@ -104,7 +99,7 @@ export default function DeleteAccountScreen({ navigation }) {
                 </LinearGradient>
             </Animated.View>
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+            <KeyboardAwareScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 <View style={styles.warningCard}>
                     <View style={styles.warningIconWrap}>
                         <Ionicons name="warning" size={24} color="#DC2626" />
@@ -180,8 +175,8 @@ export default function DeleteAccountScreen({ navigation }) {
                         <Text style={styles.keepBtnText}>Keep My Account</Text>
                     </TouchableOpacity>
                 </View>
-            </ScrollView>
-        </KeyboardAvoidingView>
+            </KeyboardAwareScrollView>
+        </View>
     );
 }
 

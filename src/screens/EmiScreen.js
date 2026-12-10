@@ -21,6 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import { fetchEmis } from '../services/emiService';
 import MonthYearFilter from '../components/MonthYearFilter';
 import PaginationBar from '../components/PaginationBar';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 
 const AVATAR_COLORS = ['#3B82F6', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899', '#14B8A6'];
 const PER_PAGE = 10;
@@ -159,7 +160,7 @@ export default function EmiScreen({ navigation }) {
             setPage(resolvedPage);
             setLastPage(resolvedLastPage);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -313,10 +314,11 @@ export default function EmiScreen({ navigation }) {
             </Animated.View>
 
             {/* --- EMI LIST --- */}
-            <ScrollView
+            <KeyboardAwareScrollView
                 ref={scrollRef}
                 contentContainerStyle={{ paddingBottom: 40, paddingTop: 4 }}
                 showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -425,7 +427,7 @@ export default function EmiScreen({ navigation }) {
                     onPageChange={handlePageChange}
                     itemLabel={totalCount === 1 ? 'record' : 'records'}
                 />
-            </ScrollView>
+            </KeyboardAwareScrollView>
         </View>
     );
 }

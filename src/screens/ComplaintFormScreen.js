@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Animated,
-    KeyboardAvoidingView,
-    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -15,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { appAlert } from '../context/AlertContext';
@@ -99,7 +98,7 @@ export default function ComplaintFormScreen({ navigation }) {
                 if (reqId !== customerSearchSeqRef.current) return;
                 setCustomerResults(Array.isArray(res?.data) ? res.data : []);
             } catch (err) {
-                if (err?.isStaleSession || reqId !== customerSearchSeqRef.current) return;
+                if (err?.isStaleSession || err?.isPlanExpired || reqId !== customerSearchSeqRef.current) return;
                 if (err?.status === 401) {
                     await clearSession();
                 }
@@ -167,7 +166,7 @@ export default function ComplaintFormScreen({ navigation }) {
                 { text: 'OK', onPress: () => navigation.goBack() },
             ]);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -203,15 +202,10 @@ export default function ComplaintFormScreen({ navigation }) {
                 </LinearGradient>
             </Animated.View>
 
-            <KeyboardAvoidingView
-                style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            <KeyboardAwareScrollView
+                contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 24, paddingTop: 16 }}
+                showsVerticalScrollIndicator={false}
             >
-                <ScrollView
-                    contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 24, paddingTop: 16 }}
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                >
                     {/* --- CUSTOMER SEARCH PICKER --- */}
                     <View style={styles.card}>
                         <Text style={styles.sectionTitle}>Customer Information</Text>
@@ -391,8 +385,7 @@ export default function ComplaintFormScreen({ navigation }) {
                             )}
                         </LinearGradient>
                     </TouchableOpacity>
-                </ScrollView>
-            </KeyboardAvoidingView>
+                </KeyboardAwareScrollView>
         </View>
     );
 }

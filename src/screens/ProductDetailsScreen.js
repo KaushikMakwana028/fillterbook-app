@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import { KeyboardAwareModalContainer } from '../components/KeyboardAwareScrollView';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { appAlert } from '../context/AlertContext';
@@ -105,7 +106,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
                 setProduct(res.data);
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -175,7 +176,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
             setEditVisible(false);
             appAlert('Updated', res?.message || 'Product updated successfully.');
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -201,7 +202,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
                             await deleteProduct(productId);
                             navigation.goBack();
                         } catch (err) {
-                            if (err?.isStaleSession) return;
+                            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
                             if (err?.status === 401) {
                                 await clearSession();
                                 return;
@@ -226,10 +227,20 @@ export default function ProductDetailsScreen({ route, navigation }) {
                     end={{ x: 1, y: 1 }}
                     style={[styles.header, { paddingTop: insets.top + 10 }]}
                 >
-                    <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-                        <Ionicons name="arrow-back" size={20} color={colors.white} />
-                        <Text style={styles.backBtnText}>Back to Products</Text>
-                    </TouchableOpacity>
+                    <View style={styles.headerTopBar}>
+                        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+                            <Ionicons name="arrow-back" size={20} color={colors.white} />
+                            <Text style={styles.backBtnText}>Back to Products</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.headerDeleteBtn}
+                            activeOpacity={0.8}
+                            onPress={handleDelete}
+                            accessibilityLabel="Delete product"
+                        >
+                            <Ionicons name="trash-outline" size={18} color="#FEE2E2" />
+                        </TouchableOpacity>
+                    </View>
 
                     <View style={styles.titleRow}>
                         <View style={styles.avatarWrap}>
@@ -247,13 +258,11 @@ export default function ProductDetailsScreen({ route, navigation }) {
 
                     {/* Action Buttons */}
                     <View style={styles.actionRow}>
-                        <TouchableOpacity style={styles.actionBtn} onPress={openEditModal}>
-                            <Ionicons name="pencil-outline" size={14} color={colors.text} />
-                            <Text style={styles.actionBtnText}>Edit</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtn} onPress={handleDelete}>
-                            <Ionicons name="trash-outline" size={14} color="#EF4444" />
-                            <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Delete</Text>
+                        <TouchableOpacity activeOpacity={0.85} style={[styles.actionBtn, styles.actionBtnEdit]} onPress={openEditModal}>
+                            <View style={styles.editIconPill}>
+                                <Ionicons name="create-outline" size={15} color={colors.primary} />
+                            </View>
+                            <Text style={styles.actionBtnEditText}>Edit Product</Text>
                         </TouchableOpacity>
                     </View>
                 </LinearGradient>
@@ -363,8 +372,10 @@ export default function ProductDetailsScreen({ route, navigation }) {
 
             {/* --- EDIT PRODUCT MODAL --- */}
             <Modal visible={editVisible} transparent animationType="fade" onRequestClose={() => setEditVisible(false)}>
-                <View style={styles.modalBackdrop}>
-                    <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
+                <KeyboardAwareModalContainer
+                    backdropStyle={styles.modalBackdrop}
+                    scrollContentStyle={styles.modalScroll}
+                >
                         <View style={styles.modalCard}>
                             <Text style={styles.modalTitle}>Edit Product</Text>
 
@@ -485,8 +496,7 @@ export default function ProductDetailsScreen({ route, navigation }) {
                                 </TouchableOpacity>
                             </View>
                         </View>
-                    </ScrollView>
-                </View>
+                </KeyboardAwareModalContainer>
             </Modal>
         </View>
     );
@@ -502,18 +512,32 @@ const styles = StyleSheet.create({
         borderBottomLeftRadius: 32,
         borderBottomRightRadius: 32,
     },
+    headerTopBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 16,
+    },
     backBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        alignSelf: 'flex-start',
-        marginBottom: 16,
-        paddingVertical: 6,
-        paddingHorizontal: 12,
+        paddingVertical: 7,
+        paddingHorizontal: 13,
         backgroundColor: 'rgba(255,255,255,0.2)',
         borderRadius: 20,
     },
+    headerDeleteBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(239, 68, 68, 0.28)',
+        borderWidth: 1,
+        borderColor: 'rgba(254, 202, 202, 0.45)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     backBtnText: { color: colors.white, fontSize: 13, fontFamily: fonts.semiBold, marginLeft: 6 },
-    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 18 },
     avatarWrap: {
         width: 48,
         height: 48,
@@ -529,16 +553,30 @@ const styles = StyleSheet.create({
     // Actions
     actionRow: { flexDirection: 'row', gap: 10 },
     actionBtn: {
+        flex: 1,
+        height: 44,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: colors.white,
-        paddingVertical: 9,
         paddingHorizontal: 14,
-        borderRadius: 10,
-        flex: 1,
+        borderRadius: 13,
+        gap: 8,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.12,
+        shadowRadius: 6,
+        elevation: 3,
     },
-    actionBtnText: { fontSize: 12, fontFamily: fonts.bold, marginLeft: 6, color: colors.text },
+    actionBtnEdit: { backgroundColor: colors.white },
+    editIconPill: {
+        width: 24,
+        height: 24,
+        borderRadius: 8,
+        backgroundColor: '#EFF6FF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    actionBtnEditText: { fontSize: 13.5, fontFamily: fonts.bold, color: colors.primaryDark },
 
     // Grid Row (Cards side-by-side)
     gridRow: {

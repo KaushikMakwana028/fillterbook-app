@@ -18,8 +18,9 @@
     "android": {
       "package": "com.visiontechnolabs.filterbook",
       "googleServicesFile": "./google-services.json",
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0B5CAD",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -30,14 +31,21 @@
     },
     "plugins": [
       "expo-font",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "backgroundColor": "#06336B",
+          "imageWidth": 180
+        }
+      ],
       [
         "expo-notifications",
         {
           "icon": "./assets/notification-icon.png",
           "largeIcon": "./assets/logo.png",
           "color": "#0B5CAD",
-          "defaultChannel": "default",
+          "defaultChannel": "filterbook_alerts",
           "enableBackgroundRemoteNotifications": true
         }
       ],

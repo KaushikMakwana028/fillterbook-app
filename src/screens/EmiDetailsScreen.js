@@ -170,7 +170,7 @@ export default function EmiDetailsScreen({ route, navigation }) {
                 setEmi(res.data);
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -216,9 +216,20 @@ export default function EmiDetailsScreen({ route, navigation }) {
                     status_label: 'Paid',
                 }));
             }
+            appAlert(
+                'EMI Marked Paid',
+                `EMI #${emiNumber} (${formatRupees(emi?.emi_amount)}) has been marked as paid.`,
+                [
+                    {
+                        text: 'OK',
+                        onPress: () => navigation.navigate('Emi'),
+                    },
+                ],
+                { type: 'success', cancelable: false }
+            );
             return true;
         } catch (err) {
-            if (err?.isStaleSession) return false;
+            if (err?.isStaleSession || err?.isPlanExpired) return false;
             if (err?.status === 401) {
                 await clearSession();
                 return false;
@@ -272,7 +283,7 @@ export default function EmiDetailsScreen({ route, navigation }) {
             </Animated.View>
 
             <ScrollView
-                contentContainerStyle={{ paddingBottom: 120 }}
+                contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 100 }}
                 showsVerticalScrollIndicator={false}
                 refreshControl={
                     <RefreshControl
@@ -367,13 +378,17 @@ export default function EmiDetailsScreen({ route, navigation }) {
 
                         {/* --- CONTACT ACTIONS --- */}
                         <Animated.View style={[styles.contactRow, { opacity: fadeAnim }]}>
-                            <TouchableOpacity style={styles.contactBtnWhatsapp} onPress={handleWhatsApp}>
-                                <Ionicons name="logo-whatsapp" size={20} color="#10B981" />
-                                <Text style={[styles.contactBtnText, { color: '#10B981' }]}>WhatsApp</Text>
+                            <TouchableOpacity activeOpacity={0.85} style={styles.contactBtnWhatsapp} onPress={handleWhatsApp}>
+                                <View style={styles.waIconPill}>
+                                    <Ionicons name="logo-whatsapp" size={16} color={colors.white} />
+                                </View>
+                                <Text style={[styles.contactBtnText, { color: colors.white }]}>WhatsApp</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={styles.contactBtnCall} onPress={handleCall}>
-                                <Ionicons name="call-outline" size={20} color="#3B82F6" />
-                                <Text style={[styles.contactBtnText, { color: '#3B82F6' }]}>Call Customer</Text>
+                            <TouchableOpacity activeOpacity={0.85} style={styles.contactBtnCall} onPress={handleCall}>
+                                <View style={styles.callIconPill}>
+                                    <Ionicons name="call-outline" size={16} color={colors.primary} />
+                                </View>
+                                <Text style={[styles.contactBtnText, { color: colors.primaryDark }]}>Call Customer</Text>
                             </TouchableOpacity>
                         </Animated.View>
 
@@ -510,24 +525,50 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        height: 50,
-        backgroundColor: '#ECFDF5',
-        borderRadius: 12,
-        borderWidth: 1.5,
-        borderColor: '#10B981',
+        height: 48,
+        backgroundColor: '#16A34A',
+        borderRadius: 14,
+        gap: 8,
+        shadowColor: '#16A34A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.22,
+        shadowRadius: 8,
+        elevation: 3,
     },
     contactBtnCall: {
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        height: 50,
-        backgroundColor: '#EFF6FF',
-        borderRadius: 12,
-        borderWidth: 1.5,
-        borderColor: '#3B82F6',
+        height: 48,
+        backgroundColor: colors.white,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#DCE8FA',
+        gap: 8,
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.06,
+        shadowRadius: 8,
+        elevation: 2,
     },
-    contactBtnText: { fontSize: 14, fontFamily: fonts.bold, marginLeft: 8 },
+    waIconPill: {
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    callIconPill: {
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        backgroundColor: '#EFF6FF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    contactBtnText: { fontSize: 13.5, fontFamily: fonts.bold },
 
     // --- SWIPE BUTTON STYLES ---
     swipeWrapper: {

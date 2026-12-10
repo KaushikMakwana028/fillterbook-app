@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { fetchNotificationSettings, saveNotificationSettings } from '../services/notificationService';
+import { syncScheduledLocalNotifications } from '../services/pushNotificationHelper';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 
@@ -45,14 +46,6 @@ const CATEGORIES = [
         icon: 'shield-checkmark-outline',
         color: '#0284C7',
         bg: '#E0F2FE',
-    },
-    {
-        key: 'plan_notification_time',
-        title: 'Plan Expiry Notifications',
-        subtitle: '7-day expiry countdown & plan renewal reminders',
-        icon: 'sparkles-outline',
-        color: '#D97706',
-        bg: '#FEF3C7',
     },
 ];
 
@@ -99,7 +92,6 @@ export default function NotificationSettingsScreen({ navigation }) {
         service_notification_time: '09:00',
         emi_notification_time: '09:00',
         amc_notification_time: '09:00',
-        plan_notification_time: '09:00',
     });
 
     // Modal Picker State
@@ -118,14 +110,13 @@ export default function NotificationSettingsScreen({ navigation }) {
                 service_notification_time: data.service_notification_time || base,
                 emi_notification_time: data.emi_notification_time || base,
                 amc_notification_time: data.amc_notification_time || base,
-                plan_notification_time: data.plan_notification_time || base,
             });
             setEnabled(Number(data.notifications_enabled ?? 1) !== 0);
             if (data.server_time_12h) {
                 setServerTimeLabel(`${data.server_time_12h} IST`);
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -186,7 +177,6 @@ export default function NotificationSettingsScreen({ navigation }) {
             service_notification_time: draft24h,
             emi_notification_time: draft24h,
             amc_notification_time: draft24h,
-            plan_notification_time: draft24h,
         });
         setEditingCategory(null);
     };
@@ -203,6 +193,7 @@ export default function NotificationSettingsScreen({ navigation }) {
             if (data.server_time_12h) {
                 setServerTimeLabel(`${data.server_time_12h} IST`);
             }
+            syncScheduledLocalNotifications(res?.notification_schedule || null).catch(() => {});
             const summaryLines = CATEGORIES.map(
                 (c) => `• ${c.title}: ${format12HourString(times[c.key])}`
             ).join('\n');
@@ -214,7 +205,7 @@ export default function NotificationSettingsScreen({ navigation }) {
                     : 'Daily scheduled notifications are paused. Real-time complaint notifications remain active.'
             );
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -249,7 +240,7 @@ export default function NotificationSettingsScreen({ navigation }) {
 
                 <Text style={styles.headerTitle}>Notification Settings</Text>
                 <Text style={styles.headerSubtitle}>
-                    Set separate daily alert times for Service, EMI, AMC & Plan reminders
+                    Set separate daily alert times for Service, EMI & AMC Contract reminders
                 </Text>
             </LinearGradient>
 

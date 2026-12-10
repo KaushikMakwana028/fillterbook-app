@@ -137,7 +137,7 @@ export default function NotificationsScreen({ navigation }) {
             setPage(resolvedPage);
             setLastPage(resolvedLastPage);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -194,7 +194,7 @@ export default function NotificationsScreen({ navigation }) {
             );
             setUnreadCount((prev) => Math.max(0, prev - 1));
             markNotificationRead(item.id).catch(async (err) => {
-                if (err?.isStaleSession) return;
+                if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
                 if (err?.status === 401) {
                     await clearSession();
                 }
@@ -245,7 +245,7 @@ export default function NotificationsScreen({ navigation }) {
                 setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -282,7 +282,7 @@ export default function NotificationsScreen({ navigation }) {
                 isRefresh: true,
             });
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

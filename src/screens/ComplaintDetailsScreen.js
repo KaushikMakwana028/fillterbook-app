@@ -133,7 +133,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
           setComplaint(res.data);
         }
       } catch (err) {
-        if (err?.isStaleSession) return;
+        if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
         if (err?.status === 401) {
           await clearSession();
           return;
@@ -192,7 +192,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
         res?.message || `Complaint marked as ${action.label}.`,
       );
     } catch (err) {
-      if (err?.isStaleSession) return;
+      if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
       if (err?.status === 401) {
         await clearSession();
         return;
@@ -228,7 +228,7 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
         [{ text: "OK", onPress: () => navigation.goBack() }],
       );
     } catch (err) {
-      if (err?.isStaleSession) return;
+      if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
       if (err?.status === 401) {
         await clearSession();
         return;
@@ -282,18 +282,33 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
               Complaint #{complaint?.id || complaintId}
             </Text>
 
-            <View style={styles.headerStatusPill}>
-              <View
-                style={[
-                  styles.statusDot,
-                  { backgroundColor: statusMeta.color },
-                ]}
-              />
-              <Text
-                style={[styles.headerStatusText, { color: statusMeta.color }]}
+            <View style={styles.headerTopActions}>
+              <View style={styles.headerStatusPill}>
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: statusMeta.color },
+                  ]}
+                />
+                <Text
+                  style={[styles.headerStatusText, { color: statusMeta.color }]}
+                >
+                  {statusMeta.label}
+                </Text>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                style={styles.headerDeleteBtn}
+                onPress={confirmDelete}
+                disabled={deleting}
+                accessibilityLabel="Delete complaint"
               >
-                {statusMeta.label}
-              </Text>
+                {deleting ? (
+                  <ActivityIndicator size="small" color="#FEE2E2" />
+                ) : (
+                  <Ionicons name="trash-outline" size={18} color="#FEE2E2" />
+                )}
+              </TouchableOpacity>
             </View>
           </View>
 
@@ -502,27 +517,6 @@ export default function ComplaintDetailsScreen({ route, navigation }) {
                 })}
               </View>
             </View>
-
-            {/* --- DELETE --- */}
-            <TouchableOpacity
-              activeOpacity={0.7}
-              style={styles.deleteBtn}
-              onPress={confirmDelete}
-              disabled={deleting}
-            >
-              {deleting ? (
-                <ActivityIndicator size="small" color={colors.error} />
-              ) : (
-                <>
-                  <Ionicons
-                    name="trash-outline"
-                    size={17}
-                    color={colors.error}
-                  />
-                  <Text style={styles.deleteBtnText}>Delete Complaint</Text>
-                </>
-              )}
-            </TouchableOpacity>
           </Animated.View>
         )}
       </ScrollView>
@@ -557,6 +551,21 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontSize: 15,
     fontFamily: fonts.bold,
+  },
+  headerTopActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  headerDeleteBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "rgba(239, 68, 68, 0.28)",
+    borderWidth: 1,
+    borderColor: "rgba(254, 202, 202, 0.45)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   headerStatusPill: {
     flexDirection: "row",

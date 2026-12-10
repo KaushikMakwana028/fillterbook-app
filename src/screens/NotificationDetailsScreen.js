@@ -49,7 +49,7 @@ export default function NotificationDetailsScreen({ route, navigation }) {
                 setNotification((prev) => (prev ? { ...prev, is_read: 1 } : prev));
             })
             .catch(async (err) => {
-                if (err?.isStaleSession) return;
+                if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
                 if (err?.status === 401) {
                     await clearSession();
                 }
@@ -92,7 +92,7 @@ export default function NotificationDetailsScreen({ route, navigation }) {
             await deleteNotification(notification.id);
             navigation.goBack();
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -115,10 +115,27 @@ export default function NotificationDetailsScreen({ route, navigation }) {
                     end={{ x: 1, y: 1 }}
                     style={[styles.header, { paddingTop: insets.top + 12 }]}
                 >
-                    <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-                        <Ionicons name="arrow-back" size={18} color={colors.white} />
-                        <Text style={styles.backBtnText}>Back to Notifications</Text>
-                    </TouchableOpacity>
+                    <View style={styles.headerTopBar}>
+                        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+                            <Ionicons name="arrow-back" size={18} color={colors.white} />
+                            <Text style={styles.backBtnText}>Back to Notifications</Text>
+                        </TouchableOpacity>
+                        {notification?.id ? (
+                            <TouchableOpacity
+                                activeOpacity={0.8}
+                                style={styles.headerDeleteBtn}
+                                onPress={confirmDelete}
+                                disabled={deleting}
+                                accessibilityLabel="Delete notification"
+                            >
+                                {deleting ? (
+                                    <ActivityIndicator size="small" color="#FEE2E2" />
+                                ) : (
+                                    <Ionicons name="trash-outline" size={18} color="#FEE2E2" />
+                                )}
+                            </TouchableOpacity>
+                        ) : null}
+                    </View>
                     <View style={styles.headerTitleRow}>
                         <View style={styles.headerLogoWrap}>
                             <Image source={require('../../assets/logo.png')} style={styles.headerLogo} />
@@ -188,24 +205,6 @@ export default function NotificationDetailsScreen({ route, navigation }) {
                             </LinearGradient>
                         </TouchableOpacity>
                     ) : null}
-
-                    {notification?.id ? (
-                        <TouchableOpacity
-                            activeOpacity={0.8}
-                            style={styles.deleteBtn}
-                            onPress={confirmDelete}
-                            disabled={deleting}
-                        >
-                            {deleting ? (
-                                <ActivityIndicator size="small" color={colors.error} />
-                            ) : (
-                                <>
-                                    <Ionicons name="trash-outline" size={17} color={colors.error} />
-                                    <Text style={styles.deleteBtnText}>Delete Notification</Text>
-                                </>
-                            )}
-                        </TouchableOpacity>
-                    ) : null}
                 </Animated.View>
             </ScrollView>
         </View>
@@ -222,15 +221,29 @@ const styles = StyleSheet.create({
         borderBottomLeftRadius: 30,
         borderBottomRightRadius: 30,
     },
+    headerTopBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 14,
+    },
     backBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        alignSelf: 'flex-start',
-        marginBottom: 14,
         paddingVertical: 6,
         paddingHorizontal: 12,
         backgroundColor: 'rgba(255,255,255,0.2)',
         borderRadius: 20,
+    },
+    headerDeleteBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(239, 68, 68, 0.28)',
+        borderWidth: 1,
+        borderColor: 'rgba(254, 202, 202, 0.45)',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     backBtnText: {
         color: colors.white,

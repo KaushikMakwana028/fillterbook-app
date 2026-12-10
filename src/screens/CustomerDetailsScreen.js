@@ -17,6 +17,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import { KeyboardAwareModalContainer } from '../components/KeyboardAwareScrollView';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { appAlert } from '../context/AlertContext';
@@ -92,7 +93,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             setTotalSpent(Number(res?.total_spent ?? 0));
             hasLoadedRef.current = true;
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -157,7 +158,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
             setEditVisible(false);
             appAlert('Updated', res?.message || 'Customer updated successfully.');
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -196,7 +197,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                             await deleteCustomer(customerId);
                             navigation.goBack();
                         } catch (err) {
-                            if (err?.isStaleSession) return;
+                            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
                             if (err?.status === 401) {
                                 await clearSession();
                                 return;
@@ -221,10 +222,20 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                     end={{ x: 1, y: 1 }}
                     style={[styles.header, { paddingTop: insets.top + 10 }]}
                 >
-                    <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-                        <Ionicons name="arrow-back" size={20} color={colors.white} />
-                        <Text style={styles.backBtnText}>Back to Customers</Text>
-                    </TouchableOpacity>
+                    <View style={styles.headerTopBar}>
+                        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+                            <Ionicons name="arrow-back" size={20} color={colors.white} />
+                            <Text style={styles.backBtnText}>Back to Customers</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.headerDeleteBtn}
+                            activeOpacity={0.8}
+                            onPress={handleDelete}
+                            accessibilityLabel="Delete customer"
+                        >
+                            <Ionicons name="trash-outline" size={18} color="#FEE2E2" />
+                        </TouchableOpacity>
+                    </View>
 
                     <View style={styles.titleRow}>
                         <View style={styles.avatarWrap}>
@@ -240,21 +251,23 @@ export default function CustomerDetailsScreen({ route, navigation }) {
 
                     {/* Action Buttons */}
                     <View style={styles.actionRow}>
-                        <TouchableOpacity style={styles.actionBtn} onPress={openEditModal}>
-                            <Ionicons name="pencil-outline" size={14} color={colors.text} />
-                            <Text style={styles.actionBtnText}>Edit</Text>
+                        <TouchableOpacity activeOpacity={0.85} style={[styles.actionBtn, styles.actionBtnEdit]} onPress={openEditModal}>
+                            <View style={styles.editIconPill}>
+                                <Ionicons name="create-outline" size={15} color={colors.primary} />
+                            </View>
+                            <Text style={styles.actionBtnEditText}>Edit</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtn} onPress={handleWhatsApp}>
-                            <Ionicons name="logo-whatsapp" size={14} color="#10B981" />
-                            <Text style={[styles.actionBtnText, { color: '#10B981' }]}>WhatsApp</Text>
+                        <TouchableOpacity activeOpacity={0.85} style={[styles.actionBtn, styles.actionBtnWhatsapp]} onPress={handleWhatsApp}>
+                            <View style={styles.waIconPill}>
+                                <Ionicons name="logo-whatsapp" size={15} color={colors.white} />
+                            </View>
+                            <Text style={styles.actionBtnWaText}>WhatsApp</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtn} onPress={handleCall}>
-                            <Ionicons name="call-outline" size={14} color="#3B82F6" />
-                            <Text style={[styles.actionBtnText, { color: '#3B82F6' }]}>Call</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtn} onPress={handleDelete}>
-                            <Ionicons name="trash-outline" size={14} color="#EF4444" />
-                            <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Delete</Text>
+                        <TouchableOpacity activeOpacity={0.85} style={[styles.actionBtn, styles.actionBtnCall]} onPress={handleCall}>
+                            <View style={styles.callIconPill}>
+                                <Ionicons name="call-outline" size={15} color={colors.white} />
+                            </View>
+                            <Text style={styles.actionBtnCallText}>Call</Text>
                         </TouchableOpacity>
                     </View>
                 </LinearGradient>
@@ -402,7 +415,10 @@ export default function CustomerDetailsScreen({ route, navigation }) {
 
             {/* --- EDIT CUSTOMER MODAL --- */}
             <Modal visible={editVisible} transparent animationType="fade" onRequestClose={() => setEditVisible(false)}>
-                <View style={styles.modalBackdrop}>
+                <KeyboardAwareModalContainer
+                    backdropStyle={styles.modalBackdrop}
+                    scrollContentStyle={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 20 }}
+                >
                     <View style={styles.modalCard}>
                         <Text style={styles.modalTitle}>Edit Customer</Text>
 
@@ -457,7 +473,7 @@ export default function CustomerDetailsScreen({ route, navigation }) {
                             </TouchableOpacity>
                         </View>
                     </View>
-                </View>
+                </KeyboardAwareModalContainer>
             </Modal>
         </View>
     );
@@ -473,13 +489,29 @@ const styles = StyleSheet.create({
         borderBottomLeftRadius: 32,
         borderBottomRightRadius: 32,
     },
+    headerTopBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 16,
+    },
     backBtn: {
-        flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
-        marginBottom: 16, paddingVertical: 6, paddingHorizontal: 12,
+        flexDirection: 'row', alignItems: 'center',
+        paddingVertical: 7, paddingHorizontal: 13,
         backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 20,
     },
+    headerDeleteBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(239, 68, 68, 0.28)',
+        borderWidth: 1,
+        borderColor: 'rgba(254, 202, 202, 0.45)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     backBtnText: { color: colors.white, fontSize: 13, fontFamily: fonts.semiBold, marginLeft: 6 },
-    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 18 },
     avatarWrap: {
         width: 48, height: 48, borderRadius: 24,
         backgroundColor: 'rgba(255,255,255,0.2)',
@@ -490,13 +522,44 @@ const styles = StyleSheet.create({
     headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 4, fontSize: 13, fontFamily: fonts.medium },
 
     // Actions
-    actionRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+    actionRow: { flexDirection: 'row', gap: 9 },
     actionBtn: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-        backgroundColor: colors.white, paddingVertical: 8, paddingHorizontal: 12,
-        borderRadius: 10, flex: 1, minWidth: 80,
+        flex: 1,
+        height: 43,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 10,
+        borderRadius: 13,
+        gap: 6,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.12,
+        shadowRadius: 6,
+        elevation: 3,
     },
-    actionBtnText: { fontSize: 11, fontFamily: fonts.bold, marginLeft: 4 },
+    actionBtnEdit: { backgroundColor: colors.white },
+    actionBtnWhatsapp: { backgroundColor: '#16A34A' },
+    actionBtnCall: {
+        backgroundColor: 'rgba(255,255,255,0.18)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.32)',
+    },
+    editIconPill: {
+        width: 24, height: 24, borderRadius: 8, backgroundColor: '#EFF6FF',
+        alignItems: 'center', justifyContent: 'center',
+    },
+    waIconPill: {
+        width: 24, height: 24, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center', justifyContent: 'center',
+    },
+    callIconPill: {
+        width: 24, height: 24, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.18)',
+        alignItems: 'center', justifyContent: 'center',
+    },
+    actionBtnEditText: { fontSize: 12.5, fontFamily: fonts.bold, color: colors.primaryDark },
+    actionBtnWaText: { fontSize: 12.5, fontFamily: fonts.bold, color: colors.white },
+    actionBtnCallText: { fontSize: 12.5, fontFamily: fonts.bold, color: colors.white },
 
     // Grid Row (Cards side-by-side)
     gridRow: {

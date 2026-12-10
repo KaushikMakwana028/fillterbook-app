@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+    AppState,
     View,
     Text,
     ScrollView,
@@ -26,6 +27,7 @@ import {
     isRemotePushRegistered,
     registerDevicePushToken,
     subscribeToNewNotificationAlerts,
+    syncScheduledLocalNotifications,
 } from '../services/pushNotificationHelper';
 
 const { width } = Dimensions.get('window');
@@ -105,11 +107,13 @@ const getComplaintStatusColor = (status, label) => {
 
 export default function HomeScreen({ navigation }) {
     const insets = useSafeAreaInsets();
-    const { user: authUser, clearSession, planExpired, planStatus, logout } = useAuth();
+    const { user: authUser, clearSession, planExpired, planStatus, refreshPlanStatus, logout } = useAuth();
     const [selectedBar, setSelectedBar] = useState(0);
     const [dashboard, setDashboard] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
     const requestedPermissionUserRef = useRef(0);
+    const hasLoadedDashboardRef = useRef(false);
+    const dashboardInFlightRef = useRef(false);
 
     // Animation values
     const [fadeAnim] = useState(() => new Animated.Value(0));
@@ -149,24 +153,34 @@ export default function HomeScreen({ navigation }) {
     }, []);
 
     const loadDashboard = useCallback(async (isRefresh = false) => {
+        if (!isRefresh && dashboardInFlightRef.current) {
+            return;
+        }
+        dashboardInFlightRef.current = true;
         if (isRefresh) setRefreshing(true);
 
         try {
             const res = await fetchDashboard();
             const data = res?.data || null;
             if (data) {
+                const isFirstLoad = !hasLoadedDashboardRef.current;
+                hasLoadedDashboardRef.current = true;
                 setDashboard(data);
-                const sixMonths = getSixMonthChart(data.monthly_chart);
-                let bestIdx = sixMonths.length - 1;
-                let maxRev = -1;
-                sixMonths.forEach((item, idx) => {
-                    if (item.revenue > maxRev) {
-                        maxRev = item.revenue;
-                        bestIdx = idx;
-                    }
-                });
-                if (bestIdx >= 0) setSelectedBar(bestIdx);
-                animateBars();
+                syncScheduledLocalNotifications().catch(() => {});
+
+                if (isFirstLoad || isRefresh) {
+                    const sixMonths = getSixMonthChart(data.monthly_chart);
+                    let bestIdx = sixMonths.length - 1;
+                    let maxRev = -1;
+                    sixMonths.forEach((item, idx) => {
+                        if (item.revenue > maxRev) {
+                            maxRev = item.revenue;
+                            bestIdx = idx;
+                        }
+                    });
+                    if (bestIdx >= 0) setSelectedBar(bestIdx);
+                    animateBars();
+                }
             }
         } catch (err) {
             if (err?.isStaleSession) return;
@@ -176,6 +190,7 @@ export default function HomeScreen({ navigation }) {
             }
             console.warn('Dashboard load error:', err?.message || err);
         } finally {
+            dashboardInFlightRef.current = false;
             if (isRefresh) setRefreshing(false);
         }
     }, [animateBars, clearSession]);
@@ -183,36 +198,57 @@ export default function HomeScreen({ navigation }) {
     useFocusEffect(
         useCallback(() => {
             loadDashboard(false);
+            refreshPlanStatus?.();
+
+            const autoPollTimer = setInterval(() => {
+                if (AppState.currentState === 'active') {
+                    loadDashboard(false);
+                    refreshPlanStatus?.();
+                }
+            }, 12000);
+
+            const appStateSub = AppState.addEventListener('change', (nextState) => {
+                if (nextState === 'active') {
+                    loadDashboard(false);
+                    refreshPlanStatus?.();
+                }
+            });
 
             const currentUserId = Number(authUser?.id || 0);
-            if (!currentUserId) {
-                return undefined;
-            }
-            if (requestedPermissionUserRef.current === currentUserId) {
-                if (canUseRemotePush() && !isRemotePushRegistered()) {
-                    registerDevicePushToken('', { requestPermission: false });
-                }
-                return undefined;
-            }
             let cancelled = false;
-            const timerId = setTimeout(async () => {
-                if (cancelled) return;
-                requestedPermissionUserRef.current = currentUserId;
-                try {
-                    const granted = await ensureNotificationPermissionsAndChannel({ promptIfMissing: true });
-                    if (!cancelled && granted && canUseRemotePush()) {
-                        await registerDevicePushToken('', { requestPermission: false });
+            let timerId = null;
+
+            if (currentUserId) {
+                if (requestedPermissionUserRef.current === currentUserId) {
+                    if (canUseRemotePush() && !isRemotePushRegistered()) {
+                        registerDevicePushToken('', { requestPermission: false });
                     }
-                } catch {
-                    // Never crash HomeScreen on permission prompt failure
+                } else {
+                    timerId = setTimeout(async () => {
+                        if (cancelled) return;
+                        requestedPermissionUserRef.current = currentUserId;
+                        try {
+                            const granted = await ensureNotificationPermissionsAndChannel({ promptIfMissing: true });
+                            if (!cancelled && granted) {
+                                if (canUseRemotePush()) {
+                                    await registerDevicePushToken('', { requestPermission: false });
+                                }
+                                syncScheduledLocalNotifications().catch(() => {});
+                            }
+                        } catch {
+                            // Never crash HomeScreen on permission prompt failure
+                        }
+                    }, 300);
                 }
-            }, 300);
+            }
 
             return () => {
                 cancelled = true;
-                clearTimeout(timerId);
+                if (timerId) clearTimeout(timerId);
+                clearInterval(autoPollTimer);
+                appStateSub?.remove();
             };
-        }, [authUser?.id, loadDashboard])
+        }, [authUser?.id, loadDashboard, refreshPlanStatus])
     );
 
     useEffect(() => {
@@ -384,34 +420,32 @@ export default function HomeScreen({ navigation }) {
                         style={[styles.banner, { paddingTop: insets.top + 20 }]}
                     >
                         <View style={styles.headerRow}>
-                            <View style={{ flex: 1, paddingRight: 10 }}>
-                                <Text style={styles.hello}>{getGreeting()}, {userName}</Text>
-                                <Text style={styles.helloSub}>{todayServices} service jobs today, {pendingServices} pending services</Text>
+                            <View style={styles.headerGreetingWrap}>
+                                <Text style={styles.helloGreeting} numberOfLines={1}>
+                                    {getGreeting()}
+                                </Text>
+                                <Text
+                                    style={styles.hello}
+                                    numberOfLines={1}
+                                    ellipsizeMode="tail"
+                                >
+                                    {userName}
+                                </Text>
                             </View>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <View style={styles.headerActions}>
                                 {planExpired ? (
-                                    <>
-                                        <TouchableOpacity
-                                            activeOpacity={0.85}
-                                            style={styles.headerPlanBtn}
-                                            onPress={() => navigation.navigate('Plans')}
-                                        >
-                                            <Ionicons name="sparkles" size={14} color="#92400E" />
-                                            <Text style={styles.headerPlanBtnText}>Plans</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.headerIconBtn}
-                                            onPress={handleExpiredLogout}
-                                        >
-                                            <Ionicons name="log-out-outline" size={21} color={colors.white} />
-                                        </TouchableOpacity>
-                                    </>
+                                    <TouchableOpacity
+                                        style={styles.headerIconBtn}
+                                        onPress={handleExpiredLogout}
+                                    >
+                                        <Ionicons name="log-out-outline" size={20} color={colors.white} />
+                                    </TouchableOpacity>
                                 ) : null}
                                 <TouchableOpacity
                                     style={styles.headerIconBtn}
                                     onPress={() => guardedNavigate('Notifications')}
                                 >
-                                    <Ionicons name="notifications-outline" size={22} color={colors.white} />
+                                    <Ionicons name="notifications-outline" size={21} color={colors.white} />
                                     {unreadNotifications > 0 ? (
                                         <View style={styles.notificationBadge}>
                                             <Text style={styles.notificationBadgeText}>
@@ -422,6 +456,9 @@ export default function HomeScreen({ navigation }) {
                                 </TouchableOpacity>
                             </View>
                         </View>
+                        <Text style={styles.helloSub} numberOfLines={2}>
+                            {todayServices} service jobs today · {pendingServices} pending services
+                        </Text>
                     </LinearGradient>
                 </Animated.View>
 
@@ -686,11 +723,38 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
+        gap: 12,
     },
-    hello: { color: colors.white, fontSize: 22, fontFamily: fonts.extraBold },
-    helloSub: { color: 'rgba(255,255,255,0.8)', marginTop: 6, fontSize: 13, fontFamily: fonts.medium },
+    headerGreetingWrap: {
+        flex: 1,
+        minWidth: 0,
+    },
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    helloGreeting: {
+        color: 'rgba(255,255,255,0.82)',
+        fontSize: 13,
+        fontFamily: fonts.semiBold,
+        letterSpacing: 0.2,
+    },
+    hello: {
+        color: colors.white,
+        fontSize: 23,
+        fontFamily: fonts.extraBold,
+        marginTop: 2,
+    },
+    helloSub: {
+        color: 'rgba(255,255,255,0.84)',
+        marginTop: 8,
+        fontSize: 13,
+        fontFamily: fonts.medium,
+        lineHeight: 18,
+    },
     headerIconBtn: {
-        width: 44, height: 44, borderRadius: 22,
+        width: 42, height: 42, borderRadius: 21,
         backgroundColor: 'rgba(255,255,255,0.2)',
         alignItems: 'center', justifyContent: 'center',
     },
@@ -979,22 +1043,6 @@ const styles = StyleSheet.create({
     expiredBuyText: {
         color: colors.white,
         fontSize: 13.5,
-        fontFamily: fonts.bold,
-    },
-    headerPlanBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#FEF3C7',
-        borderWidth: 1,
-        borderColor: '#FDE68A',
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 20,
-    },
-    headerPlanBtnText: {
-        color: '#92400E',
-        fontSize: 12.5,
         fontFamily: fonts.bold,
     },
 });

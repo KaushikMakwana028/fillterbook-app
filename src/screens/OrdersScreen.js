@@ -20,6 +20,7 @@ import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { fetchOrders } from '../services/orderService';
 import PaginationBar from '../components/PaginationBar';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 
 const AVATAR_COLORS = ['#EC4899', '#8B5CF6', '#10B981', '#3B82F6', '#F59E0B', '#14B8A6'];
 const PER_PAGE = 10;
@@ -121,7 +122,7 @@ export default function OrdersScreen({ navigation }) {
             setPage(resolvedPage);
             setLastPage(resolvedLastPage);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -215,10 +216,11 @@ export default function OrdersScreen({ navigation }) {
             </Animated.View>
 
             {/* --- ORDER LIST --- */}
-            <ScrollView
+            <KeyboardAwareScrollView
                 ref={scrollRef}
                 contentContainerStyle={{ paddingBottom: 96, paddingTop: 8 }}
                 showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -314,7 +316,7 @@ export default function OrdersScreen({ navigation }) {
                     onPageChange={handlePageChange}
                     itemLabel={totalCount === 1 ? 'order' : 'orders'}
                 />
-            </ScrollView>
+            </KeyboardAwareScrollView>
 
             {/* --- STICKY + ADD ORDER BUTTON ABOVE BOTTOM BAR --- */}
             <TouchableOpacity

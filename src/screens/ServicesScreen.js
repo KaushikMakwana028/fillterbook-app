@@ -23,6 +23,7 @@ import { useAuth } from '../context/AuthContext';
 import { addCustomService, fetchServices } from '../services/serviceService';
 import MonthYearFilter from '../components/MonthYearFilter';
 import PaginationBar from '../components/PaginationBar';
+import KeyboardAwareScrollView, { KeyboardAwareModalContainer } from '../components/KeyboardAwareScrollView';
 
 const AVATAR_COLORS = ['#EF4444', '#8B5CF6', '#10B981', '#3B82F6', '#F59E0B', '#EC4899'];
 const PER_PAGE = 10;
@@ -165,7 +166,7 @@ export default function ServicesScreen({ navigation }) {
             setPage(resolvedPage);
             setLastPage(resolvedLastPage);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -286,7 +287,7 @@ export default function ServicesScreen({ navigation }) {
             appAlert('Added', res?.message || 'Service schedule added successfully.');
             loadServices({ searchText: '', targetPage: 1 });
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -371,10 +372,11 @@ export default function ServicesScreen({ navigation }) {
             </Animated.View>
 
             {/* --- SERVICE LIST --- */}
-            <ScrollView
+            <KeyboardAwareScrollView
                 ref={scrollRef}
                 contentContainerStyle={{ paddingBottom: 96, paddingTop: 4 }}
                 showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -488,7 +490,7 @@ export default function ServicesScreen({ navigation }) {
                     onPageChange={handlePageChange}
                     itemLabel={totalCount === 1 ? 'service' : 'services'}
                 />
-            </ScrollView>
+            </KeyboardAwareScrollView>
 
             {/* --- STICKY ADD SERVICE BUTTON ABOVE BOTTOM BAR --- */}
             <TouchableOpacity
@@ -501,8 +503,10 @@ export default function ServicesScreen({ navigation }) {
 
             {/* --- ADD SERVICE MODAL --- */}
             <Modal visible={addVisible} transparent animationType="fade" onRequestClose={() => setAddVisible(false)}>
-                <View style={styles.modalBackdrop}>
-                    <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
+                <KeyboardAwareModalContainer
+                    backdropStyle={styles.modalBackdrop}
+                    scrollContentStyle={styles.modalScroll}
+                >
                         <View style={styles.modalCard}>
                             <Text style={styles.modalTitle}>Add Service Schedule</Text>
 
@@ -599,8 +603,7 @@ export default function ServicesScreen({ navigation }) {
                                 </TouchableOpacity>
                             </View>
                         </View>
-                    </ScrollView>
-                </View>
+                </KeyboardAwareModalContainer>
             </Modal>
         </View>
     );

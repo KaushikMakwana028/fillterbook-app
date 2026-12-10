@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { API_ENDPOINTS, apiRequest, subscribeToPlanExpired } from '../config/api';
+import { API_ENDPOINTS, apiRequest, subscribeToPlanExpired, subscribeToPlanStatus } from '../config/api';
 import {
     clearAuthSession,
     deleteAccount as deleteAccountRequest,
@@ -49,7 +49,7 @@ export function AuthProvider({ children }) {
     }, []);
 
     useEffect(() => {
-        const unsub = subscribeToPlanExpired((payload) => {
+        const unsubExpired = subscribeToPlanExpired((payload) => {
             if (payload?.plan_status) {
                 setPlanStatus(payload.plan_status);
             } else {
@@ -62,8 +62,54 @@ export function AuthProvider({ children }) {
                 }));
             }
         });
-        return unsub;
+        const unsubStatus = subscribeToPlanStatus((statusObj) => {
+            if (statusObj && typeof statusObj === 'object') {
+                setPlanStatus(statusObj);
+            }
+        });
+        return () => {
+            unsubExpired();
+            unsubStatus();
+        };
     }, []);
+
+    // Exact-timestamp local watcher so an already-open session locks right at end_at
+    useEffect(() => {
+        if (!token || !planStatus || planStatus.is_expired) {
+            return undefined;
+        }
+        const rawEndAt = planStatus.end_at || planStatus?.subscription?.end_at || '';
+        if (!rawEndAt) {
+            return undefined;
+        }
+        const parsedEndMs = Date.parse(String(rawEndAt).replace(' ', 'T') + '+05:30');
+        if (!Number.isFinite(parsedEndMs)) {
+            return undefined;
+        }
+        const serverTs = Number(planStatus.server_timestamp || 0);
+        const clockOffsetMs = serverTs > 0 ? (serverTs * 1000) - Date.now() : 0;
+        const msUntilExpiry = Math.max(0, (parsedEndMs - clockOffsetMs) - Date.now()) + 1500;
+
+        if (msUntilExpiry > 7 * 86400 * 1000) {
+            return undefined;
+        }
+
+        const timerId = setTimeout(() => {
+            setPlanStatus((prev) => {
+                if (!prev || prev.is_expired) return prev;
+                return {
+                    ...prev,
+                    is_expired: true,
+                    days_left: 0,
+                    status_label: 'Expired',
+                    message: prev.message || 'Your plan has expired. Please purchase a plan to continue.',
+                };
+            });
+            refreshPlanStatus();
+        }, msUntilExpiry);
+
+        return () => clearTimeout(timerId);
+    }, [token, planStatus, refreshPlanStatus]);
 
     useEffect(() => {
         let active = true;

@@ -19,6 +19,7 @@ import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import PaginationBar from '../components/PaginationBar';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { fetchComplaints, getComplaintStatusMeta } from '../services/complaintService';
 
 const AVATAR_COLORS = ['#EF4444', '#F59E0B', '#3B82F6', '#8B5CF6', '#10B981', '#EC4899'];
@@ -145,7 +146,7 @@ export default function ComplaintsScreen({ navigation }) {
             setPage(resolvedPage);
             setLastPage(resolvedLastPage);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -269,10 +270,11 @@ export default function ComplaintsScreen({ navigation }) {
             </Animated.View>
 
             {/* --- LIST --- */}
-            <ScrollView
+            <KeyboardAwareScrollView
                 ref={scrollRef}
                 contentContainerStyle={{ paddingBottom: 100, paddingTop: 4 }}
                 showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -390,7 +392,7 @@ export default function ComplaintsScreen({ navigation }) {
                         itemLabel="complaints"
                     />
                 ) : null}
-            </ScrollView>
+            </KeyboardAwareScrollView>
 
             {/* --- STICKY ADD BUTTON --- */}
             <TouchableOpacity

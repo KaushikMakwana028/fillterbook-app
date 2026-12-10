@@ -4,9 +4,6 @@ import {
     Text,
     TextInput,
     TouchableOpacity,
-    ScrollView,
-    KeyboardAvoidingView,
-    Platform,
     StyleSheet,
     Animated,
     ActivityIndicator,
@@ -14,6 +11,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import Header from '../components/Header';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
@@ -136,13 +134,13 @@ export default function OtpVerifyScreen({ navigation, route }) {
     const onPressOut = () => Animated.spring(buttonScale, { toValue: 1, friction: 3, useNativeDriver: true }).start();
 
     return (
-        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={styles.flex}>
             <StatusBar style="light" />
-            <ScrollView
+            <KeyboardAwareScrollView
+                containerStyle={styles.flex}
                 contentContainerStyle={styles.scroll}
-                keyboardShouldPersistTaps="handled"
+                extraScrollSpace={0}
                 showsVerticalScrollIndicator={false}
-                bounces={false}
             >
                 <Header onBack={() => navigation.goBack()} />
 
@@ -235,8 +233,8 @@ export default function OtpVerifyScreen({ navigation, route }) {
                         </Text>
                     </TouchableOpacity>
                 </Animated.View>
-            </ScrollView>
-        </KeyboardAvoidingView>
+            </KeyboardAwareScrollView>
+        </View>
     );
 }
 

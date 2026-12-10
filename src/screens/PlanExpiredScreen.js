@@ -63,50 +63,74 @@ export default function PlanExpiredScreen({ navigation }) {
         <View style={styles.container}>
             <StatusBar style="light" />
             <LinearGradient
-                colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
+                colors={['#062F66', '#0B4994', '#1565C0']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
-                style={[styles.header, { paddingTop: insets.top + 28 }]}
+                style={[styles.header, { paddingTop: insets.top + 26 }]}
             >
-                <View style={styles.lockIconWrap}>
-                    <Ionicons name="lock-closed" size={34} color={colors.white} />
+                <View style={styles.headerDecorLarge} />
+                <View style={styles.headerDecorSmall} />
+
+                <View style={styles.lockHalo}>
+                    <View style={styles.lockIconWrap}>
+                        <Ionicons name="lock-closed" size={30} color={colors.white} />
+                    </View>
                 </View>
                 <Text style={styles.headerTitle}>Subscription Expired</Text>
                 <Text style={styles.headerSub}>
-                    {user?.store_name || user?.name || 'Your store'} access is paused until an active plan is renewed
+                    {user?.store_name || user?.name || 'Your store'} features are paused until an active plan is renewed
                 </Text>
             </LinearGradient>
 
-            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+            <ScrollView
+                contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) + 24 }]}
+                showsVerticalScrollIndicator={false}
+            >
                 <View style={styles.card}>
                     <View style={styles.badgeRow}>
                         <View style={styles.expiredBadge}>
+                            <View style={styles.expiredDot} />
                             <Text style={styles.expiredBadgeText}>EXPIRED</Text>
                         </View>
                         {planStatus?.plan_name ? (
-                            <Text style={styles.planNameText}>{planStatus.plan_name}</Text>
+                            <Text style={styles.planNameText} numberOfLines={1}>{planStatus.plan_name}</Text>
                         ) : null}
                     </View>
 
                     <Text style={styles.messageText}>
                         {planStatus?.message ||
-                            'Your FilterBook plan has expired. Customers, orders, services, EMIs, AMCs, complaints, and dashboard features are locked until you renew.'}
+                            'Your FilterBook plan has expired. Customers, orders, services, EMIs, AMCs, complaints, and dashboard analytics are locked until you renew.'}
                     </Text>
 
                     {planStatus?.end_date ? (
                         <View style={styles.dateBox}>
-                            <Ionicons name="calendar-outline" size={16} color={colors.muted} />
+                            <Ionicons name="calendar-outline" size={16} color="#DC2626" />
                             <Text style={styles.dateText}>Expired on: {planStatus.end_date}</Text>
                         </View>
                     ) : null}
 
+                    <View style={styles.safeBanner}>
+                        <Ionicons name="shield-checkmark" size={16} color="#059669" />
+                        <Text style={styles.safeBannerText}>
+                            All your store records are safely backed up and unlock instantly once you renew.
+                        </Text>
+                    </View>
+
                     <TouchableOpacity
-                        activeOpacity={0.85}
+                        activeOpacity={0.86}
                         onPress={() => navigation.navigate('Plans')}
-                        style={styles.buyBtn}
+                        style={styles.buyBtnShadow}
                     >
-                        <Ionicons name="sparkles" size={18} color={colors.white} />
-                        <Text style={styles.buyBtnText}>Renew / Buy Subscription Plan</Text>
+                        <LinearGradient
+                            colors={[colors.primaryDark, colors.primary, colors.primaryLight]}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 0 }}
+                            style={styles.buyBtn}
+                        >
+                            <Ionicons name="sparkles" size={18} color="#FDE68A" />
+                            <Text style={styles.buyBtnText}>Renew / Buy Subscription Plan</Text>
+                            <Ionicons name="arrow-forward" size={18} color={colors.white} />
+                        </LinearGradient>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -131,7 +155,9 @@ export default function PlanExpiredScreen({ navigation }) {
                         style={styles.linkRow}
                         onPress={() => navigation.navigate('ContactUs')}
                     >
-                        <Ionicons name="headset-outline" size={20} color={colors.primary} />
+                        <View style={[styles.linkIconWrap, { backgroundColor: '#EFF6FF' }]}>
+                            <Ionicons name="headset-outline" size={18} color={colors.primary} />
+                        </View>
                         <Text style={styles.linkText}>Contact Support</Text>
                         <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                     </TouchableOpacity>
@@ -139,7 +165,9 @@ export default function PlanExpiredScreen({ navigation }) {
                         style={[styles.linkRow, { borderBottomWidth: 0 }]}
                         onPress={() => navigation.navigate('AboutUs')}
                     >
-                        <Ionicons name="information-circle-outline" size={20} color={colors.primary} />
+                        <View style={[styles.linkIconWrap, { backgroundColor: '#EFF6FF' }]}>
+                            <Ionicons name="information-circle-outline" size={18} color={colors.primary} />
+                        </View>
                         <Text style={styles.linkText}>About FilterBook</Text>
                         <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                     </TouchableOpacity>
@@ -150,7 +178,9 @@ export default function PlanExpiredScreen({ navigation }) {
                         style={[styles.linkRow, { borderBottomWidth: 0 }]}
                         onPress={() => navigation.navigate('DeleteAccount')}
                     >
-                        <Ionicons name="trash-outline" size={20} color="#EF4444" />
+                        <View style={[styles.linkIconWrap, { backgroundColor: '#FEE2E2' }]}>
+                            <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                        </View>
                         <Text style={[styles.linkText, { color: '#EF4444' }]}>Delete Account</Text>
                         <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                     </TouchableOpacity>
@@ -184,24 +214,53 @@ const styles = StyleSheet.create({
         paddingBottom: 34,
         borderBottomLeftRadius: 32,
         borderBottomRightRadius: 32,
+        overflow: 'hidden',
     },
-    lockIconWrap: {
-        width: 72,
-        height: 72,
-        borderRadius: 36,
-        backgroundColor: 'rgba(255,255,255,0.2)',
+    headerDecorLarge: {
+        position: 'absolute',
+        width: 210,
+        height: 210,
+        borderRadius: 105,
+        backgroundColor: 'rgba(255,255,255,0.06)',
+        top: -70,
+        right: -50,
+    },
+    headerDecorSmall: {
+        position: 'absolute',
+        width: 120,
+        height: 120,
+        borderRadius: 60,
+        backgroundColor: 'rgba(255,255,255,0.05)',
+        bottom: -40,
+        left: -25,
+    },
+    lockHalo: {
+        width: 84,
+        height: 84,
+        borderRadius: 42,
+        backgroundColor: 'rgba(255,255,255,0.12)',
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 14,
     },
+    lockIconWrap: {
+        width: 64,
+        height: 64,
+        borderRadius: 32,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     headerTitle: {
         color: colors.white,
-        fontSize: 24,
+        fontSize: 25,
         fontFamily: fonts.extraBold,
         textAlign: 'center',
     },
     headerSub: {
-        color: 'rgba(255,255,255,0.86)',
+        color: 'rgba(255,255,255,0.88)',
         fontSize: 13.5,
         lineHeight: 19,
         fontFamily: fonts.medium,
@@ -209,18 +268,19 @@ const styles = StyleSheet.create({
         marginTop: 6,
     },
     content: {
-        padding: 20,
-        paddingBottom: 40,
+        padding: 18,
     },
     card: {
         backgroundColor: colors.white,
-        borderRadius: 22,
+        borderRadius: 24,
         padding: 20,
         marginBottom: 16,
+        borderWidth: 1,
+        borderColor: '#E2ECFA',
         shadowColor: colors.primaryDark,
         shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.08,
-        shadowRadius: 12,
+        shadowRadius: 14,
         elevation: 4,
     },
     badgeRow: {
@@ -230,51 +290,90 @@ const styles = StyleSheet.create({
         marginBottom: 12,
     },
     expiredBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
         backgroundColor: '#FEE2E2',
         paddingHorizontal: 10,
-        paddingVertical: 4,
+        paddingVertical: 5,
         borderRadius: 999,
+    },
+    expiredDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: '#DC2626',
     },
     expiredBadgeText: {
         fontSize: 11,
         fontFamily: fonts.extraBold,
         color: '#B91C1C',
-        letterSpacing: 0.5,
+        letterSpacing: 0.6,
     },
     planNameText: {
+        flex: 1,
         fontSize: 15,
         fontFamily: fonts.bold,
         color: colors.text,
     },
     messageText: {
-        fontSize: 14,
-        lineHeight: 21,
+        fontSize: 13.5,
+        lineHeight: 20,
         fontFamily: fonts.medium,
         color: colors.muted,
-        marginBottom: 14,
+        marginBottom: 12,
     },
     dateBox: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: colors.background,
+        backgroundColor: '#FEF2F2',
+        borderWidth: 1,
+        borderColor: '#FECACA',
         paddingHorizontal: 12,
         paddingVertical: 10,
-        borderRadius: 12,
-        marginBottom: 18,
+        borderRadius: 13,
+        marginBottom: 10,
     },
     dateText: {
         fontSize: 13,
+        fontFamily: fonts.bold,
+        color: '#991B1B',
+    },
+    safeBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 9,
+        backgroundColor: '#ECFDF5',
+        borderWidth: 1,
+        borderColor: '#A7F3D0',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: 13,
+        marginBottom: 18,
+    },
+    safeBannerText: {
+        flex: 1,
+        fontSize: 12,
+        lineHeight: 17,
         fontFamily: fonts.semiBold,
-        color: colors.text,
+        color: '#065F46',
+    },
+    buyBtnShadow: {
+        borderRadius: 16,
+        overflow: 'hidden',
+        shadowColor: colors.primary,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.25,
+        shadowRadius: 12,
+        elevation: 5,
     },
     buyBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        height: 52,
-        borderRadius: 15,
-        backgroundColor: colors.primary,
+        height: 54,
+        paddingHorizontal: 16,
         gap: 8,
     },
     buyBtnText: {
@@ -286,12 +385,12 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        height: 46,
+        height: 48,
         borderRadius: 14,
         backgroundColor: '#EFF6FF',
         borderWidth: 1,
         borderColor: '#BFDBFE',
-        marginTop: 10,
+        marginTop: 12,
         gap: 8,
     },
     refreshBtnText: {
@@ -301,9 +400,11 @@ const styles = StyleSheet.create({
     },
     linksCard: {
         backgroundColor: colors.white,
-        borderRadius: 20,
+        borderRadius: 22,
         paddingHorizontal: 16,
-        marginBottom: 18,
+        marginBottom: 14,
+        borderWidth: 1,
+        borderColor: '#E2ECFA',
         shadowColor: colors.primaryDark,
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.05,
@@ -313,10 +414,17 @@ const styles = StyleSheet.create({
     linkRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: 15,
+        paddingVertical: 14,
         borderBottomWidth: 1,
         borderBottomColor: 'rgba(0,0,0,0.05)',
         gap: 12,
+    },
+    linkIconWrap: {
+        width: 34,
+        height: 34,
+        borderRadius: 11,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     linkText: {
         flex: 1,
@@ -328,10 +436,12 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        height: 50,
-        borderRadius: 15,
+        height: 52,
+        borderRadius: 16,
         borderWidth: 1.5,
         borderColor: colors.primary,
+        backgroundColor: colors.white,
+        marginTop: 4,
         gap: 8,
     },
     logoutText: {

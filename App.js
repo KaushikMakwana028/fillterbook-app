@@ -16,6 +16,7 @@ import * as Notifications from 'expo-notifications';
 import * as SplashScreen from 'expo-splash-screen';
 
 import BottomBar from './src/components/BottomBar';
+import AppLoadingScreen from './src/components/AppLoadingScreen';
 import { AlertProvider, appAlert } from './src/context/AlertContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { markNotificationRead } from './src/services/notificationService';
@@ -25,10 +26,10 @@ import {
   checkForNewNotifications,
   ensureAndroidChannel,
   isRemotePushRegistered,
-  isValidExpoToken,
   markRemoteNotificationDelivered,
   registerDevicePushToken,
   resolveRouteFromPushData,
+  syncScheduledLocalNotifications,
 } from './src/services/pushNotificationHelper';
 import LoginScreen from './src/screens/LoginScreen';
 import SignupScreen from './src/screens/SignupScreen';
@@ -70,18 +71,41 @@ const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 const navigationRef = createNavigationContainerRef();
 
+function ExpiredTabPlaceholder({ navigation }) {
+  useEffect(() => {
+    navigation.navigate('Home');
+  }, [navigation]);
+  return <View style={styles.loader} />;
+}
+
 function MainTabs() {
+  const { planExpired } = useAuth();
   return (
     <Tab.Navigator
       tabBar={(props) => <BottomBar {...props} />}
       screenOptions={{ headerShown: false }}
     >
       <Tab.Screen name="Home" component={HomeScreen} options={{ title: 'Home' }} />
-      <Tab.Screen name="Services" component={ServicesScreen} options={{ title: 'Services' }} />
-      <Tab.Screen name="Orders" component={OrdersScreen} options={{ title: 'Orders' }} />
-      {/* <Tab.Screen name="Complaints" component={ComplaintsScreen} options={{ title: 'Complaints' }} /> */}
-      <Tab.Screen name="AMCs" component={AmcContractsScreen} options={{ title: 'AMCs' }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profile' }} />
+      <Tab.Screen
+        name="Services"
+        component={planExpired ? ExpiredTabPlaceholder : ServicesScreen}
+        options={{ title: 'Services' }}
+      />
+      <Tab.Screen
+        name="Orders"
+        component={planExpired ? ExpiredTabPlaceholder : OrdersScreen}
+        options={{ title: 'Orders' }}
+      />
+      <Tab.Screen
+        name="AMCs"
+        component={planExpired ? ExpiredTabPlaceholder : AmcContractsScreen}
+        options={{ title: 'AMCs' }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={planExpired ? ExpiredTabPlaceholder : ProfileScreen}
+        options={{ title: 'Profile' }}
+      />
     </Tab.Navigator>
   );
 }
@@ -270,11 +294,9 @@ function AppNavigator() {
           if (cancelled) return;
 
           try {
-            tokenSub = Notifications.addPushTokenListener((pushToken) => {
-              const nextToken = typeof pushToken?.data === 'string' ? pushToken.data : '';
-              if (isValidExpoToken(nextToken)) {
-                registerDevicePushToken(nextToken, { requestPermission: false });
-              }
+            tokenSub = Notifications.addPushTokenListener(() => {
+              // Always re-sync both native FCM and Expo tokens on OS token rotation
+              registerDevicePushToken('', { requestPermission: false });
             });
           } catch {
             // Ignore remote push listener registration on unsupported runtimes (e.g., Expo Go Android)
@@ -284,6 +306,7 @@ function AppNavigator() {
         }
 
         if (cancelled) return;
+        syncScheduledLocalNotifications().catch(() => {});
         if (!planExpiredRef.current) {
           await checkForNewNotifications({ notifyIfNew: false });
         }
@@ -301,6 +324,7 @@ function AppNavigator() {
             if (canUseRemotePush() && !isRemotePushRegistered()) {
               registerDevicePushToken('', { requestPermission: false });
             }
+            syncScheduledLocalNotifications().catch(() => {});
             if (!planExpiredRef.current) {
               checkForNewNotifications({ notifyIfNew: true });
             }
@@ -322,11 +346,7 @@ function AppNavigator() {
   }, [authLoading, isAuthenticated, activeUserId]);
 
   if (!fontsLoaded || authLoading) {
-    return (
-      <View style={styles.loader}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
+    return <AppLoadingScreen fontsLoaded={fontsLoaded} />;
   }
 
   return (

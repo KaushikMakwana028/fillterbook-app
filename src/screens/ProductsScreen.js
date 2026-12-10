@@ -22,6 +22,7 @@ import { appAlert } from '../context/AlertContext';
 import { useAuth } from '../context/AuthContext';
 import { addProduct, fetchCategories, fetchProducts } from '../services/productService';
 import PaginationBar from '../components/PaginationBar';
+import KeyboardAwareScrollView, { KeyboardAwareModalContainer } from '../components/KeyboardAwareScrollView';
 
 const ICON_COLORS = ['#3B82F6', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899', '#14B8A6'];
 const PER_PAGE = 10;
@@ -138,7 +139,7 @@ export default function ProductsScreen({ navigation }) {
             setPage(resolvedPage);
             setLastPage(resolvedLastPage);
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -217,7 +218,7 @@ export default function ProductsScreen({ navigation }) {
             appAlert('Added', res?.message || 'Product added successfully.');
             loadProducts({ searchText: '', targetPage: 1 });
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -277,10 +278,11 @@ export default function ProductsScreen({ navigation }) {
             </Animated.View>
 
             {/* --- PRODUCT LIST --- */}
-            <ScrollView
+            <KeyboardAwareScrollView
                 ref={scrollRef}
                 contentContainerStyle={{ paddingBottom: 96, paddingTop: 8 }}
                 showsVerticalScrollIndicator={false}
+                keyboardDismissMode="on-drag"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -374,7 +376,7 @@ export default function ProductsScreen({ navigation }) {
                     onPageChange={handlePageChange}
                     itemLabel={totalCount === 1 ? 'product' : 'products'}
                 />
-            </ScrollView>
+            </KeyboardAwareScrollView>
 
             {/* --- STICKY ADD PRODUCT BUTTON --- */}
             <TouchableOpacity
@@ -387,8 +389,10 @@ export default function ProductsScreen({ navigation }) {
 
             {/* --- ADD PRODUCT MODAL --- */}
             <Modal visible={addVisible} transparent animationType="fade" onRequestClose={() => setAddVisible(false)}>
-                <View style={styles.modalBackdrop}>
-                    <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
+                <KeyboardAwareModalContainer
+                    backdropStyle={styles.modalBackdrop}
+                    scrollContentStyle={styles.modalScroll}
+                >
                         <View style={styles.modalCard}>
                             <Text style={styles.modalTitle}>Add Product</Text>
 
@@ -509,8 +513,7 @@ export default function ProductsScreen({ navigation }) {
                                 </TouchableOpacity>
                             </View>
                         </View>
-                    </ScrollView>
-                </View>
+                </KeyboardAwareModalContainer>
             </Modal>
         </View>
     );

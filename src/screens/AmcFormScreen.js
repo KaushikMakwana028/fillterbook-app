@@ -7,14 +7,13 @@ import {
     TouchableOpacity,
     StyleSheet,
     Animated,
-    KeyboardAvoidingView,
-    Platform,
     ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import KeyboardAwareScrollView from '../components/KeyboardAwareScrollView';
 import { colors } from '../theme/colors';
 import { fonts } from '../theme/typography';
 import { appAlert } from '../context/AlertContext';
@@ -103,7 +102,7 @@ export default function AmcFormScreen({ route, navigation }) {
                 if (reqId !== customerSearchSeqRef.current) return;
                 setCustomerResults(Array.isArray(res?.data) ? res.data : []);
             } catch (err) {
-                if (err?.isStaleSession || reqId !== customerSearchSeqRef.current) return;
+                if (err?.isStaleSession || err?.isPlanExpired || reqId !== customerSearchSeqRef.current) return;
                 if (err?.status === 401) {
                     await clearSession();
                 }
@@ -208,7 +207,7 @@ export default function AmcFormScreen({ route, navigation }) {
                 ]);
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -220,10 +219,7 @@ export default function AmcFormScreen({ route, navigation }) {
     };
 
     return (
-        <KeyboardAvoidingView
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <View style={styles.container}>
             <StatusBar style="light" />
 
             {/* --- HEADER --- */}
@@ -249,9 +245,8 @@ export default function AmcFormScreen({ route, navigation }) {
                 </LinearGradient>
             </Animated.View>
 
-            <ScrollView
+            <KeyboardAwareScrollView
                 contentContainerStyle={{ paddingBottom: 40 }}
-                keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
             >
                 {/* --- CUSTOMER SECTION --- */}
@@ -480,8 +475,8 @@ export default function AmcFormScreen({ route, navigation }) {
                         </TouchableOpacity>
                     </View>
                 </Animated.View>
-            </ScrollView>
-        </KeyboardAvoidingView>
+            </KeyboardAwareScrollView>
+        </View>
     );
 }
 

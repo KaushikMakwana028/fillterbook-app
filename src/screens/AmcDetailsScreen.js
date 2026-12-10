@@ -7,6 +7,7 @@ import {
     StyleSheet,
     Animated,
     ActivityIndicator,
+    Linking,
     RefreshControl,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -79,7 +80,7 @@ export default function AmcDetailsScreen({ route, navigation }) {
                 setAmc(res.data);
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;
@@ -135,7 +136,7 @@ export default function AmcDetailsScreen({ route, navigation }) {
                             await deleteAmc(amcId);
                             navigation.goBack();
                         } catch (err) {
-                            if (err?.isStaleSession) return;
+                            if (err?.isStaleSession || err?.isPlanExpired) return;
                             if (err?.status === 401) {
                                 await clearSession();
                                 return;
@@ -146,6 +147,16 @@ export default function AmcDetailsScreen({ route, navigation }) {
                 },
             ]
         );
+    };
+
+    const handleWhatsApp = () => {
+        const digits = String(customerMobile).replace(/\D/g, '');
+        if (!digits) {
+            appAlert('No Mobile Number', 'Customer mobile number is not available for WhatsApp.');
+            return;
+        }
+        const waNumber = digits.length === 10 ? `91${digits}` : digits;
+        Linking.openURL(`https://wa.me/${waNumber}`);
     };
 
     return (
@@ -160,10 +171,20 @@ export default function AmcDetailsScreen({ route, navigation }) {
                     end={{ x: 1, y: 1 }}
                     style={[styles.header, { paddingTop: insets.top + 10 }]}
                 >
-                    <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-                        <Ionicons name="arrow-back" size={20} color={colors.white} />
-                        <Text style={styles.backBtnText}>Back to AMC</Text>
-                    </TouchableOpacity>
+                    <View style={styles.headerTopBar}>
+                        <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+                            <Ionicons name="arrow-back" size={20} color={colors.white} />
+                            <Text style={styles.backBtnText}>Back to AMC</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.headerDeleteBtn}
+                            activeOpacity={0.8}
+                            onPress={handleDelete}
+                            accessibilityLabel="Delete AMC contract"
+                        >
+                            <Ionicons name="trash-outline" size={18} color="#FEE2E2" />
+                        </TouchableOpacity>
+                    </View>
 
                     <View style={styles.titleRow}>
                         <View style={styles.avatarWrap}>
@@ -178,15 +199,24 @@ export default function AmcDetailsScreen({ route, navigation }) {
                     {/* Action Buttons */}
                     <View style={styles.actionRow}>
                         <TouchableOpacity
+                            activeOpacity={0.85}
                             style={[styles.actionBtn, styles.actionBtnEdit]}
                             onPress={() => navigation.navigate('AmcForm', { mode: 'edit', amc })}
                         >
-                            <Ionicons name="pencil-outline" size={14} color="#3B82F6" />
-                            <Text style={[styles.actionBtnText, { color: '#3B82F6' }]}>Edit Contract</Text>
+                            <View style={styles.editIconPill}>
+                                <Ionicons name="create-outline" size={15} color={colors.primary} />
+                            </View>
+                            <Text style={styles.actionBtnEditText}>Edit Contract</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnDelete]} onPress={handleDelete}>
-                            <Ionicons name="trash-outline" size={14} color="#EF4444" />
-                            <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Delete</Text>
+                        <TouchableOpacity
+                            activeOpacity={0.85}
+                            style={[styles.actionBtn, styles.actionBtnWhatsapp]}
+                            onPress={handleWhatsApp}
+                        >
+                            <View style={styles.waIconPill}>
+                                <Ionicons name="logo-whatsapp" size={15} color={colors.white} />
+                            </View>
+                            <Text style={styles.actionBtnWaText}>WhatsApp</Text>
                         </TouchableOpacity>
                     </View>
                 </LinearGradient>
@@ -209,49 +239,52 @@ export default function AmcDetailsScreen({ route, navigation }) {
                     </View>
                 ) : (
                     <>
-                        {/* --- SUMMARY CARDS (Horizontal) --- */}
-                        <Animated.View style={[styles.summaryWrapper, { opacity: fadeAnim }]}>
-                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
-                                <View style={styles.summaryCard}>
-                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
-                                        <Ionicons name="wallet-outline" size={20} color="#0284C7" />
+                        {/* --- UNIFIED CONTRACT OVERVIEW CARD --- */}
+                        <Animated.View style={[styles.overviewCard, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                            <View style={[styles.overviewRow, styles.overviewRowDivider]}>
+                                <View style={[styles.overviewTile, styles.overviewTileBorder]}>
+                                    <View style={[styles.overviewIconWrap, { backgroundColor: '#E0F2FE' }]}>
+                                        <Ionicons name="wallet-outline" size={18} color="#0284C7" />
                                     </View>
                                     <View style={{ flex: 1 }}>
-                                        <Text style={styles.summaryLabel}>Contract Amount</Text>
-                                        <Text style={styles.summaryValue}>{amountLabel}</Text>
+                                        <Text style={styles.overviewLabel}>Contract Amount</Text>
+                                        <Text style={styles.overviewValue} numberOfLines={1}>{amountLabel}</Text>
                                     </View>
                                 </View>
-                                <View style={styles.summaryCard}>
-                                    <View style={[styles.summaryIconWrap, { backgroundColor: statusBg }]}>
-                                        <Ionicons name="shield-checkmark-outline" size={20} color={statusColor} />
+                                <View style={styles.overviewTile}>
+                                    <View style={[styles.overviewIconWrap, { backgroundColor: statusBg }]}>
+                                        <Ionicons name="shield-checkmark-outline" size={18} color={statusColor} />
                                     </View>
-                                    <View>
-                                        <Text style={styles.summaryLabel}>Contract Status</Text>
-                                        <View style={[styles.badgeGreen, { backgroundColor: statusBg }]}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.overviewLabel}>Contract Status</Text>
+                                        <View style={[styles.badgeGreen, { backgroundColor: statusBg, alignSelf: 'flex-start' }]}>
                                             <View style={[styles.badgeDotGreen, { backgroundColor: statusDot }]} />
                                             <Text style={[styles.badgeTextGreen, { color: statusColor }]}>{statusLabel}</Text>
                                         </View>
                                     </View>
                                 </View>
-                                <View style={styles.summaryCard}>
-                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#FEF3C7' }]}>
-                                        <Ionicons name="calendar-outline" size={20} color="#D97706" />
+                            </View>
+
+                            <View style={styles.overviewRow}>
+                                <View style={[styles.overviewTile, styles.overviewTileBorder]}>
+                                    <View style={[styles.overviewIconWrap, { backgroundColor: '#FEF3C7' }]}>
+                                        <Ionicons name="calendar-outline" size={18} color="#D97706" />
                                     </View>
-                                    <View>
-                                        <Text style={styles.summaryLabel}>Total Duration</Text>
-                                        <Text style={styles.summaryValue}>{totalDays} Days</Text>
-                                    </View>
-                                </View>
-                                <View style={styles.summaryCard}>
-                                    <View style={[styles.summaryIconWrap, { backgroundColor: '#E0F2FE' }]}>
-                                        <Ionicons name="hourglass-outline" size={20} color="#0284C7" />
-                                    </View>
-                                    <View>
-                                        <Text style={styles.summaryLabel}>Days Remaining</Text>
-                                        <Text style={styles.summaryValue}>{daysRemaining} Days</Text>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.overviewLabel}>Total Duration</Text>
+                                        <Text style={styles.overviewValue}>{totalDays} Days</Text>
                                     </View>
                                 </View>
-                            </ScrollView>
+                                <View style={styles.overviewTile}>
+                                    <View style={[styles.overviewIconWrap, { backgroundColor: '#EFF6FF' }]}>
+                                        <Ionicons name="hourglass-outline" size={18} color="#2563EB" />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.overviewLabel}>Days Remaining</Text>
+                                        <Text style={styles.overviewValue}>{daysRemaining} Days</Text>
+                                    </View>
+                                </View>
+                            </View>
                         </Animated.View>
 
                         {/* --- CUSTOMER INFORMATION --- */}
@@ -326,18 +359,32 @@ const styles = StyleSheet.create({
         borderBottomLeftRadius: 32,
         borderBottomRightRadius: 32,
     },
+    headerTopBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 16,
+    },
     backBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        alignSelf: 'flex-start',
-        marginBottom: 16,
-        paddingVertical: 6,
-        paddingHorizontal: 12,
+        paddingVertical: 7,
+        paddingHorizontal: 13,
         backgroundColor: 'rgba(255,255,255,0.2)',
         borderRadius: 20,
     },
+    headerDeleteBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(239, 68, 68, 0.28)',
+        borderWidth: 1,
+        borderColor: 'rgba(254, 202, 202, 0.45)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     backBtnText: { color: colors.white, fontSize: 13, fontFamily: fonts.semiBold, marginLeft: 6 },
-    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
+    titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 18 },
     avatarWrap: {
         width: 48, height: 48, borderRadius: 24,
         backgroundColor: 'rgba(255,255,255,0.2)',
@@ -348,30 +395,98 @@ const styles = StyleSheet.create({
     headerSub: { color: 'rgba(255,255,255,0.85)', marginTop: 4, fontSize: 13, fontFamily: fonts.medium },
 
     // Action Buttons
-    actionRow: { flexDirection: 'row', gap: 8 },
+    actionRow: { flexDirection: 'row', gap: 10 },
     actionBtn: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-        paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, flex: 1,
+        flex: 1,
+        height: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 14,
+        borderRadius: 13,
+        gap: 8,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.12,
+        shadowRadius: 6,
+        elevation: 3,
     },
     actionBtnEdit: { backgroundColor: colors.white },
-    actionBtnDelete: { backgroundColor: '#FEF2F2' },
-    actionBtnText: { fontSize: 12, fontFamily: fonts.bold, marginLeft: 4 },
+    actionBtnWhatsapp: { backgroundColor: '#16A34A' },
+    editIconPill: {
+        width: 24,
+        height: 24,
+        borderRadius: 8,
+        backgroundColor: '#EFF6FF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    waIconPill: {
+        width: 24,
+        height: 24,
+        borderRadius: 8,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    actionBtnEditText: { fontSize: 13.5, fontFamily: fonts.bold, color: colors.primaryDark },
+    actionBtnWaText: { fontSize: 13.5, fontFamily: fonts.bold, color: colors.white },
 
-    // Summary Horizontal Scroll
-    summaryWrapper: { marginTop: 20, marginBottom: 16 },
-    summaryCard: {
-        flexDirection: 'row', alignItems: 'center',
-        backgroundColor: colors.white, padding: 16, borderRadius: 16,
-        width: 200,
-        shadowColor: colors.primaryDark, shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.05, shadowRadius: 8, elevation: 2,
+    // Unified 2x2 Contract Overview Card
+    overviewCard: {
+        backgroundColor: colors.white,
+        borderRadius: 20,
+        marginHorizontal: 20,
+        marginTop: 18,
+        marginBottom: 16,
+        paddingHorizontal: 14,
+        paddingVertical: 6,
+        borderWidth: 1,
+        borderColor: '#E6EEF8',
+        shadowColor: colors.primaryDark,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 3,
     },
-    summaryIconWrap: {
-        width: 36, height: 36, borderRadius: 10,
-        alignItems: 'center', justifyContent: 'center', marginRight: 12,
+    overviewRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
     },
-    summaryLabel: { fontSize: 11, fontFamily: fonts.medium, color: colors.muted, marginBottom: 4 },
-    summaryValue: { fontSize: 15, fontFamily: fonts.extraBold, color: colors.text },
+    overviewRowDivider: {
+        borderBottomWidth: 1,
+        borderBottomColor: '#F1F5F9',
+    },
+    overviewTile: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 12,
+        paddingHorizontal: 6,
+        gap: 10,
+    },
+    overviewTileBorder: {
+        borderRightWidth: 1,
+        borderRightColor: '#F1F5F9',
+    },
+    overviewIconWrap: {
+        width: 36,
+        height: 36,
+        borderRadius: 11,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    overviewLabel: {
+        fontSize: 11,
+        fontFamily: fonts.medium,
+        color: colors.muted,
+        marginBottom: 3,
+    },
+    overviewValue: {
+        fontSize: 14.5,
+        fontFamily: fonts.extraBold,
+        color: colors.text,
+    },
 
     // Detail Cards
     card: {

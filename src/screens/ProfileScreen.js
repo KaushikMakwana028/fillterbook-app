@@ -75,7 +75,7 @@ export default function ProfileScreen({ navigation }) {
                 setPlanStatus(planRes.plan_status);
             }
         } catch (err) {
-            if (err?.isStaleSession) return;
+            if (err?.isStaleSession || err?.isPlanExpired || err?.isPlanExpired) return;
             if (err?.status === 401) {
                 await clearSession();
                 return;

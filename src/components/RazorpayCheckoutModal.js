@@ -9,6 +9,8 @@ import {
     View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { colors } from '../theme/colors';
@@ -255,40 +257,70 @@ export default function RazorpayCheckoutModal({
     };
 
     const planName = checkoutPayload?.plan?.name || 'Subscription Plan';
-    const priceLabel = checkoutPayload?.plan?.price_label || '';
+    const priceLabel = checkoutPayload?.plan?.price_label || (
+        checkoutPayload?.order?.amount
+            ? `₹${Math.round(Number(checkoutPayload.order.amount) / 100).toLocaleString('en-IN')}`
+            : ''
+    );
+    const shortOrderRef = orderId ? `${orderId.slice(0, 14)}...` : '';
+
+    const handleCancelPress = () => {
+        if (!handledRef.current) {
+            handledRef.current = true;
+            onCancel?.();
+        }
+    };
 
     return (
         <Modal
             visible={Boolean(visible && html)}
             animationType="slide"
-            onRequestClose={() => {
-                if (!handledRef.current) {
-                    handledRef.current = true;
-                    onCancel?.();
-                }
-            }}
+            onRequestClose={handleCancelPress}
         >
-            <View style={[styles.container, { paddingTop: insets.top }]}>
-                <View style={styles.topBar}>
-                    <View style={styles.titleBlock}>
-                        <Text style={styles.topTitle} numberOfLines={1}>
-                            {planName}
-                        </Text>
+            <View style={[styles.container, { paddingBottom: insets.bottom }]}>
+                <StatusBar style="light" />
+                <LinearGradient
+                    colors={[colors.primaryDark, '#0B4994', colors.primaryLight]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[styles.topHeader, { paddingTop: insets.top + 12 }]}
+                >
+                    <View style={styles.topBar}>
+                        <View style={styles.headerBadgeWrap}>
+                            <Ionicons name="lock-closed" size={18} color="#A7F3D0" />
+                        </View>
+                        <View style={styles.titleBlock}>
+                            <Text style={styles.topTitle} numberOfLines={1}>
+                                {planName}
+                            </Text>
+                            <View style={styles.subBadgeRow}>
+                                <Ionicons name="shield-checkmark" size={12} color="#A7F3D0" />
+                                <Text style={styles.topSubtitle}>256-bit SSL • Razorpay Checkout</Text>
+                            </View>
+                        </View>
                         {priceLabel ? (
-                            <Text style={styles.topSubtitle}>Secure Checkout • {priceLabel}</Text>
+                            <View style={styles.amountPill}>
+                                <Text style={styles.amountPillText}>{priceLabel}</Text>
+                            </View>
                         ) : null}
+                        <TouchableOpacity
+                            style={styles.closeBtn}
+                            activeOpacity={0.8}
+                            onPress={handleCancelPress}
+                        >
+                            <Ionicons name="close" size={20} color={colors.white} />
+                        </TouchableOpacity>
                     </View>
-                    <TouchableOpacity
-                        style={styles.closeBtn}
-                        onPress={() => {
-                            if (!handledRef.current) {
-                                handledRef.current = true;
-                                onCancel?.();
-                            }
-                        }}
-                    >
-                        <Ionicons name="close" size={20} color={colors.text} />
-                    </TouchableOpacity>
+                </LinearGradient>
+
+                <View style={styles.metaStrip}>
+                    <View style={styles.metaMethodsWrap}>
+                        <Ionicons name="card-outline" size={13} color={colors.primary} />
+                        <Text style={styles.metaMethodsText}>UPI • Cards • Netbanking • Wallets</Text>
+                    </View>
+                    {shortOrderRef ? (
+                        <Text style={styles.metaOrderText}>Ref: {shortOrderRef}</Text>
+                    ) : null}
                 </View>
 
                 <View style={styles.webWrap}>
@@ -308,16 +340,27 @@ export default function RazorpayCheckoutModal({
                         style={styles.webView}
                     />
                     {webLoading ? (
-                        <View style={styles.loadingOverlay} pointerEvents="none">
+                        <View style={styles.loadingOverlay}>
                             <View style={styles.loadingCard}>
                                 <View style={styles.loadingIconWrap}>
-                                    <Ionicons name="shield-checkmark" size={22} color={colors.primary} />
+                                    <Ionicons name="shield-checkmark" size={26} color={colors.primary} />
                                 </View>
-                                <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 6 }} />
-                                <Text style={styles.loadingTitle}>Opening Secure Payment</Text>
+                                <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 12 }} />
+                                <Text style={styles.loadingTitle}>Connecting to Razorpay</Text>
                                 <Text style={styles.loadingText}>
-                                    Loading Razorpay UPI, Cards & Netbanking...
+                                    Preparing encrypted checkout for {priceLabel || planName}...
                                 </Text>
+                                <View style={styles.loadingStepRow}>
+                                    <Ionicons name="lock-closed" size={12} color="#059669" />
+                                    <Text style={styles.loadingStepText}>Verified Merchant Gateway</Text>
+                                </View>
+                                <TouchableOpacity
+                                    activeOpacity={0.8}
+                                    style={styles.loadingCancelBtn}
+                                    onPress={handleCancelPress}
+                                >
+                                    <Text style={styles.loadingCancelText}>Cancel Payment</Text>
+                                </TouchableOpacity>
                             </View>
                         </View>
                     ) : null}
@@ -330,40 +373,92 @@ export default function RazorpayCheckoutModal({
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: colors.white,
+        backgroundColor: '#F4F8FF',
+    },
+    topHeader: {
+        paddingHorizontal: 16,
+        paddingBottom: 14,
     },
     topBar: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 18,
-        paddingVertical: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: colors.border,
-        backgroundColor: colors.white,
+        gap: 10,
+    },
+    headerBadgeWrap: {
+        width: 38,
+        height: 38,
+        borderRadius: 12,
+        backgroundColor: 'rgba(255,255,255,0.16)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.22)',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     titleBlock: {
         flex: 1,
-        marginRight: 12,
     },
     topTitle: {
-        fontSize: 16,
-        fontFamily: fonts.bold,
-        color: colors.text,
+        fontSize: 15.5,
+        fontFamily: fonts.extraBold,
+        color: colors.white,
     },
-    topSubtitle: {
-        fontSize: 12,
-        fontFamily: fonts.medium,
-        color: colors.primary,
+    subBadgeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
         marginTop: 2,
     },
+    topSubtitle: {
+        fontSize: 11.5,
+        fontFamily: fonts.semiBold,
+        color: 'rgba(255,255,255,0.88)',
+    },
+    amountPill: {
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 10,
+    },
+    amountPillText: {
+        fontSize: 13,
+        fontFamily: fonts.extraBold,
+        color: colors.white,
+    },
     closeBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: colors.inputBg,
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: 'rgba(255,255,255,0.18)',
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    metaStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 9,
+        backgroundColor: '#EAF2FF',
+        borderBottomWidth: 1,
+        borderBottomColor: '#D6E4FA',
+        gap: 8,
+    },
+    metaMethodsWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    metaMethodsText: {
+        fontSize: 11.5,
+        fontFamily: fonts.semiBold,
+        color: colors.primaryDark,
+    },
+    metaOrderText: {
+        fontSize: 11,
+        fontFamily: fonts.medium,
+        color: colors.muted,
     },
     webWrap: {
         flex: 1,
@@ -382,39 +477,69 @@ const styles = StyleSheet.create({
     },
     loadingCard: {
         backgroundColor: colors.white,
-        borderRadius: 22,
-        paddingVertical: 26,
+        borderRadius: 24,
+        paddingVertical: 28,
         paddingHorizontal: 24,
         width: '100%',
-        maxWidth: 300,
+        maxWidth: 315,
         alignItems: 'center',
         borderWidth: 1,
         borderColor: '#DCE8FA',
         shadowColor: colors.primaryDark,
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.08,
-        shadowRadius: 16,
-        elevation: 4,
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.1,
+        shadowRadius: 18,
+        elevation: 5,
     },
     loadingIconWrap: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: 54,
+        height: 54,
+        borderRadius: 27,
         backgroundColor: '#EFF6FF',
+        borderWidth: 1,
+        borderColor: '#DBEAFE',
         alignItems: 'center',
         justifyContent: 'center',
     },
     loadingTitle: {
-        fontSize: 16,
-        fontFamily: fonts.bold,
+        fontSize: 17,
+        fontFamily: fonts.extraBold,
         color: colors.text,
-        marginTop: 12,
+        marginTop: 14,
     },
     loadingText: {
         fontSize: 12.5,
+        lineHeight: 18,
         fontFamily: fonts.medium,
         color: colors.muted,
         textAlign: 'center',
-        marginTop: 4,
+        marginTop: 5,
+    },
+    loadingStepRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        marginTop: 14,
+        backgroundColor: '#ECFDF5',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 999,
+    },
+    loadingStepText: {
+        fontSize: 11,
+        fontFamily: fonts.bold,
+        color: '#047857',
+    },
+    loadingCancelBtn: {
+        marginTop: 16,
+        paddingHorizontal: 18,
+        paddingVertical: 8,
+        borderRadius: 12,
+        backgroundColor: '#F1F5F9',
+    },
+    loadingCancelText: {
+        fontSize: 12.5,
+        fontFamily: fonts.bold,
+        color: colors.muted,
     },
 });
